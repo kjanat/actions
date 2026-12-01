@@ -1,1 +1,25 @@
-# actions
+# kjanat/actions@fmt
+
+use in e.g. autofix workflow:
+
+```yaml
+name: autofix.ci
+on:
+  push:
+    branches: [master]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  autofix:
+    # An autofix commit pushed to a stacked PR rewrites a layer the merge queue coordinates
+    name: kprint fmt
+    if: github.event.pull_request.stack == null
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    cancel-timeout-minutes: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: kjanat/actions@fmt
+      - uses: autofix-ci/action@v1
+```
