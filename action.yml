@@ -51,5 +51,5 @@ runs:
         NPM_CONFIG_TRUST_POLICY_IGNORE_AFTER: 0
         dir: ${{ runner.temp }}/kprint-fmt
       run: |
-        npm install --prefix "${dir}" --no-save --silent
+        npm install --prefix "${dir}" --no-save --silent "${pkg}"
         "${dir}/node_modules/.bin/fmt" ${{ env.cmd }} ${{ inputs.extraArgs }} # ignore[script-interpolation] -- not my issue
