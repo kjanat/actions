@@ -10,6 +10,8 @@ inputs:
     description: GitHub issue or pull request URL, owner/repo#number, repo@number or a bare number. Defaults to the issue or pull request that triggered the workflow.
   labels:
     description: Optional JSON array of existing labels the classifier may consider.
+  allowed-bots:
+    description: Bot accounts whose activity may trigger triage, separated by commas or whitespace, for example dependabot[bot]. Runs triggered by any other bot skip triage.
   apply:
     description: Write the suggested changes to GitHub. Set to false to preview them.
     default: "true"

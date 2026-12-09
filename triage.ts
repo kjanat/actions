@@ -82,15 +82,39 @@ export function issueOrPullRequestNumberFromGitHubActionsEventPayload(eventPaylo
 	}
 }
 
-export async function triageTargetOfTriggeringGitHubActionsEvent(): Promise<string> {
+export async function readGitHubActionsEventPayload(): Promise<unknown> {
 	const eventPayloadPath = Deno.env.get('GITHUB_EVENT_PATH');
 	if (!eventPayloadPath) throw new Error('GITHUB_EVENT_PATH is missing.');
-	const eventPayload: unknown = JSON.parse(await Deno.readTextFile(eventPayloadPath));
+	return JSON.parse(await Deno.readTextFile(eventPayloadPath));
+}
+
+export function triageTargetOfTriggeringGitHubActionsEvent(eventPayload: unknown): string {
 	const number = issueOrPullRequestNumberFromGitHubActionsEventPayload(eventPayload);
 	if (number === undefined) {
 		throw new Error('Set the target input. Only issue and pull request events supply a default target.');
 	}
 	return String(number);
+}
+
+const normalizeBotAccountName = (botAccountName: string) => lower(botAccountName.trim()).replace(/\[bot\]$/, '');
+
+export function parseAllowedBotAccountNames(raw: string | undefined): Set<string> {
+	return new Set((raw ?? '').split(/[\s,]+/).map(normalizeBotAccountName).filter(Boolean));
+}
+
+export function botAccountNameThatTriggeredGitHubActionsEvent(eventPayload: unknown): string | undefined {
+	const eventSender = propertyOfUnknownObject(eventPayload, 'sender');
+	if (propertyOfUnknownObject(eventSender, 'type') !== 'Bot') return;
+	const eventSenderLogin = propertyOfUnknownObject(eventSender, 'login');
+	return typeof eventSenderLogin === 'string' && eventSenderLogin ? eventSenderLogin : 'unnamed bot';
+}
+
+export function disallowedBotAccountNameThatTriggeredGitHubActionsEvent(
+	eventPayload: unknown,
+	allowedBotAccountNames: Set<string>,
+): string | undefined {
+	const botAccountName = botAccountNameThatTriggeredGitHubActionsEvent(eventPayload);
+	if (botAccountName && !allowedBotAccountNames.has(normalizeBotAccountName(botAccountName))) return botAccountName;
 }
 
 async function githubToken() {
@@ -421,8 +445,17 @@ export async function runAction() {
 		stdout: (text) => Deno.stdout.writeSync(encoder.encode(text)),
 		stderr: (text) => Deno.stderr.writeSync(encoder.encode(text)),
 	});
+	const eventPayload = await readGitHubActionsEventPayload();
+	const disallowedBotAccountName = disallowedBotAccountNameThatTriggeredGitHubActionsEvent(
+		eventPayload,
+		parseAllowedBotAccountNames(input('allowed-bots')),
+	);
+	if (disallowedBotAccountName) {
+		out.json({ mode: 'skip', triggeredByBot: disallowedBotAccountName });
+		return;
+	}
 	await main({
-		target: input('target') || await triageTargetOfTriggeringGitHubActionsEvent(),
+		target: input('target') || triageTargetOfTriggeringGitHubActionsEvent(eventPayload),
 		apply: apply === 'true',
 		token: input('token') || Deno.env.get('GITHUB_TOKEN') || Deno.env.get('GH_TOKEN')
 			|| Deno.env.get('TRIAGE_CONTEXT_TOKEN') || '',
