@@ -8,7 +8,7 @@ inputs:
     description: GitHub token for the target repository.
     default: ${{ github.token }}
   target:
-    description: One or more targets, separated by spaces, commas, semicolons or newlines. A target is a GitHub issue or pull request URL, owner/repo#number, repo@number, a bare number, a set of numbers such as repo@1..27 or repo@1,3,5-9, or a repository listing such as repo@open. Qualifiers follow colons and narrow a target to pr, issue, open, closed, all or unlabeled. On one line, a target without a repository takes the repository of the target before it. Defaults to the issue or pull request that triggered the workflow.
+    description: One or more targets, separated by spaces, commas, semicolons or newlines. A target is a GitHub issue or pull request URL, owner/repo#number, repo@number, a bare number, a set of numbers such as repo@1..27 or repo@1,3,5-9, or a repository listing such as repo@open. Qualifiers follow colons and narrow a target to pr, issue, open, closed, all or unlabeled. On one line, a target without a repository takes the repository of the target before it. Defaults to the issue or pull request that triggered the workflow, and to unlabeled:all, every issue and pull request without a label, on events without one.
   labels:
     description: Optional JSON array of existing labels the classifier may consider.
   allowed-bots:

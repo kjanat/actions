@@ -17,39 +17,38 @@ on:
     types: [opened, edited, reopened, synchronize]
   workflow_dispatch:
     inputs:
-      number:
-        description: Issue or pull request number
-        required: true
+      target:
+        description: Issues or pull requests to triage. Empty triages every unlabeled one.
+        required: false
         type: string
 
-permissions:
-  issues: write
-  pull-requests: write
-
 concurrency:
-  group: triage-${{ github.repository }}-${{ github.event.issue.number || github.event.pull_request.number || inputs.number }}
-  cancel-in-progress: false
+  group: triage-${{ github.repository }}-${{ github.event.issue.number || github.event.pull_request.number || inputs.target }}
+  cancel-in-progress: true
+permissions: {}
 
 jobs:
   triage:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 2
+    cancel-timeout-minutes: 1
+    environment: { deployment: false, name: triage }
+    permissions: { issues: write, pull-requests: write }
     steps:
       - uses: kjanat/actions@triage
         with:
+          ${{ insert }}: ${{ inputs }}
           typesafe-api-key: ${{ secrets.TYPESAFE_API_KEY }}
-          labels: ${{ vars.TRIAGE_LABELS }}
-          target: ${{ inputs.number }}
 ```
 
-| Input              | Default                                     | Purpose                                                                                                                                       |
-| ------------------ | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `typesafe-api-key` | `${{ env.TYPESAFE_API_KEY }}`               | Credential for the TypeSafe classifier. A nonempty input takes precedence.                                                                    |
-| `token`            | `${{ github.token }}`                       | Override when the target or its issue metadata requires a different token.                                                                    |
-| `target`           | Issue or PR that triggered the workflow     | One or more issues and PRs. See [Targets](#targets). Supply it explicitly for manual or scheduled runs.                                       |
-| `labels`           | All existing labels are candidates          | Provide a JSON array such as `["bug","documentation"]` to limit classification to topical labels. The `other` fallback is handled separately. |
-| `allowed-bots`     | Every bot, with [exceptions](#bot-activity) | Rules for bot accounts whose activity may trigger triage. See [Bot activity](#bot-activity).                                                  |
-| `apply`            | `"true"`                                    | Set to `"false"` to preview. Preview still calls TypeSafe.                                                                                    |
+| Input              | Default                                                            | Purpose                                                                                                                                       |
+| ------------------ | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `typesafe-api-key` | `${{ env.TYPESAFE_API_KEY }}`                                      | Credential for the TypeSafe classifier. A nonempty input takes precedence.                                                                    |
+| `token`            | `${{ github.token }}`                                              | Override when the target or its issue metadata requires a different token.                                                                    |
+| `target`           | The triggering issue or PR, otherwise every unlabeled issue and PR | One or more issues and PRs. See [Targets](#targets).                                                                                          |
+| `labels`           | All existing labels are candidates                                 | Provide a JSON array such as `["bug","documentation"]` to limit classification to topical labels. The `other` fallback is handled separately. |
+| `allowed-bots`     | Every bot, with [exceptions](#bot-activity)                        | Rules for bot accounts whose activity may trigger triage. See [Bot activity](#bot-activity).                                                  |
+| `apply`            | `"true"`                                                           | Set to `"false"` to preview. Preview still calls TypeSafe.                                                                                    |
 
 ## Targets
 
@@ -102,6 +101,13 @@ with:
     wazero@1..27:pr
 ```
 
+An event without an issue or PR, such as `workflow_dispatch` with an empty `target` or `schedule`, triages `unlabeled:all`: every issue and PR without a label, open or closed.
+
+```sh
+gh workflow run triage.yml
+gh workflow run triage.yml --raw-field target=all
+```
+
 A run with several targets triages up to eight at the same time and prints one JSON record per target. A number that names no issue or PR prints a `skip` record. A failed target prints a `fail` record, the other targets continue and the run exits with an error at the end. One target can name at most 1000 numbers.
 
 ## Bot activity
@@ -137,6 +143,17 @@ These rules allow every bot, skip bot comments, skip bot edits of and pushes to 
 ## Checkbox edits
 
 The action skips an `edited` event that only ticks or clears task list checkboxes in the body of the issue or PR. It prints `{"mode":"skip","reason":"only task list checkboxes changed"}` and sends no request to GitHub or TypeSafe. A tick on Renovate's Dependency Dashboard is such an edit.
+
+## Label removal
+
+The action asks the classifier about every topical label, including the labels the item already carries. It removes a label from the item when both of these hold:
+
+- The label scores below 0.30 for the item.
+- The label scores below 0.30 as a maintainer decision, approval, workflow state or automation command.
+
+The second question keeps labels such as `wontfix`, `duplicate` and `good first issue`, which the classifier never assigns. A label that scores between 0.30 and 0.80 keeps its current state, on the item or off it. Labels outside the `labels` input stay untouched.
+
+`removeLabels` in the JSON record lists the removed labels, and the score listing marks them with `-`. TypeSafe suggests 0.3 as the starting cutoff for a confident no.
 
 ## Low triage value
 
@@ -204,8 +221,8 @@ GitHub serves its documentation as markdown at `https://docs.github.com/api/arti
      workflow_dispatch:
        inputs:
          target:
-           description: Issue or pull request number
-           required: true
+           description: Issues or pull requests to triage. Empty triages every unlabeled one.
+           required: false
            type: string
 
    concurrency:
@@ -305,7 +322,7 @@ GitHub serves its documentation as markdown at `https://docs.github.com/api/arti
 
 6. **Default branch.** GitHub runs `issues` and `pull_request_target` workflows from the default branch. Land the workflow file there the way this repository takes changes, and ask me before you push or open a pull request.
 
-7. **Verify.** Ask me for the number of one existing issue. Run the workflow for it and watch the run:
+7. **Verify.** Ask me for the number of one existing issue. Run the workflow for it and watch the run. A run without `target` triages every unlabeled issue and pull request instead:
 
    ```sh
    gh workflow run triage.yml --raw-field target=NUMBER

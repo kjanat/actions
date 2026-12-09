@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -127,9 +127,11 @@ const nodeArgumentsThatStubTheNetwork = [
 	fileURLToPath(new URL('./fetch-stub-for-triage-node-tests.mjs', import.meta.url)),
 ];
 const scoresOfStubbedPullRequest = [
-	'labels: every label at or above 0.80 is assigned. Picked: ci',
+	'labels: every label at or above 0.80 is assigned, and an assigned label below 0.30 is removed when it also scores below 0.30 as a maintainer decision. Picked: ci',
 	'  0.910 + ci',
 	'  0.200   bug',
+	'  0.050   docs',
+	'  0.030   wontfix',
 ];
 const previewOfStubbedPullRequest = {
 	mode: 'preview',
@@ -169,4 +171,64 @@ test('the action prints the scores of every target in a folded log group', () =>
 	const [group, record] = result.stdout.split('::endgroup::\n');
 	assert.equal(group, ['::group::Scores of octo/x#7', ...scoresOfStubbedPullRequest, ''].join('\n'));
 	assert.deepEqual(JSON.parse(record), previewOfStubbedPullRequest);
+});
+
+const scoresOfStubbedIssueWithLabels = [
+	'labels: every label at or above 0.80 is assigned, and an assigned label below 0.30 is removed when it also scores below 0.30 as a maintainer decision. Picked: bug. Removed: ci',
+	'  0.940 + bug',
+	'  0.500   docs',
+	'  0.080 - ci',
+	'  0.030   wontfix',
+	'assigned labels as maintainer decisions: a label at or above 0.30 records a maintainer decision and stays. Picked: none',
+	'  0.930   wontfix',
+	'  0.060   ci',
+	'  0.040   docs',
+];
+
+test('the command previews the removal of an assigned topical label that scores low', () => {
+	const result = runWithNode('./triage.node.mjs', ['--verbose', '--apply=false', 'octo/x#8'], {
+		nodeArguments: nodeArgumentsThatStubTheNetwork,
+		environment: { TYPESAFE_API_KEY: 'stub', GITHUB_ACTIONS: 'true', GITHUB_TOKEN: 'stub' },
+	});
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(
+		result.stderr,
+		new RegExp(
+			['Scores of octo/x#8', ...scoresOfStubbedIssueWithLabels].join('\\n').replace(/[.*+?^${}()|[\]]/g, '\\$&'),
+		),
+	);
+	assert.deepEqual(JSON.parse(result.stdout), {
+		mode: 'preview',
+		url: 'https://github.com/octo/x/issues/8',
+		addLabels: ['bug'],
+		removeLabels: ['ci'],
+		fields: {},
+	});
+});
+
+test('the command removes an assigned topical label that scores low', () => {
+	const directory = mkdtempSync(join(tmpdir(), 'triage-removal-test-'));
+	try {
+		const requestLog = join(directory, 'requests.log');
+		const result = runWithNode('./triage.node.mjs', ['octo/x#8'], {
+			nodeArguments: nodeArgumentsThatStubTheNetwork,
+			environment: {
+				TYPESAFE_API_KEY: 'stub',
+				GITHUB_ACTIONS: 'true',
+				GITHUB_TOKEN: 'stub',
+				FETCH_STUB_REQUEST_LOG: requestLog,
+			},
+		});
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(JSON.parse(result.stdout).removeLabels, ['ci']);
+		const writes = readFileSync(requestLog, 'utf8').split('\n').filter((line) =>
+			/^(POST|DELETE) https:\/\/api\.github/.test(line)
+		);
+		assert.deepEqual(writes.filter((line) => !line.includes('/graphql')), [
+			'POST https://api.github.com/repos/octo/x/issues/8/labels',
+			'DELETE https://api.github.com/repos/octo/x/issues/8/labels/ci',
+		]);
+	} finally {
+		rmSync(directory, { recursive: true });
+	}
 });

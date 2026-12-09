@@ -12,6 +12,7 @@ import { readFile } from 'node:fs/promises';
 import process from 'node:process';
 
 const threshold = 0.80;
+const cutoffBelowWhichAnAssignedTopicalLabelIsRemoved = 0.30;
 const fallback = 'other';
 const labelOfLowTriageValueReport = 'triage-report';
 const lower = (s: string) => s.toLowerCase();
@@ -318,10 +319,7 @@ export async function readGitHubActionsEventPayload(): Promise<unknown> {
 
 export function triageTargetOfTriggeringGitHubActionsEvent(eventPayload: unknown): string {
 	const number = issueOrPullRequestNumberFromGitHubActionsEventPayload(eventPayload);
-	if (number === undefined) {
-		throw new Error('Set the target input. Only issue and pull request events supply a default target.');
-	}
-	return String(number);
+	return number === undefined ? 'unlabeled:all' : String(number);
 }
 
 const normalizeBotAccountName = (botAccountName: string) => lower(botAccountName.trim()).replace(/\[bot\]$/, '');
@@ -614,59 +612,91 @@ function picked(answer: ResultFor<Question> | undefined, options: Option[]) {
 	return index ? options[Number(index[1])]?.name : undefined;
 }
 
+type MarkOfScoredOption = '+' | '-' | ' ';
 type ScoresOfOneTriageQuestion = {
 	subject: string;
 	rule: string;
-	options: { name: string; probability: number }[];
-	picked: string[];
+	options: { name: string; probability: number; mark: MarkOfScoredOption }[];
 };
+
+const noulProbability = (answer: ResultFor<Question> | undefined) => answer?.type === 'noul' ? answer.noul : Number.NaN;
+
+export function topicalLabelIsRemoved(
+	scoreOfTheLabel: ResultFor<Question> | undefined,
+	scoreOfTheLabelRecordingAMaintainerDecision: ResultFor<Question> | undefined,
+): boolean {
+	return noulProbability(scoreOfTheLabel) < cutoffBelowWhichAnAssignedTopicalLabelIsRemoved
+		&& noulProbability(scoreOfTheLabelRecordingAMaintainerDecision)
+			< cutoffBelowWhichAnAssignedTopicalLabelIsRemoved;
+}
 
 export function scoresOfTriageAnswers(
 	labels: Option[],
 	choices: { key: string; subject: string; options: Option[] }[],
 	answers: Record<string, ResultFor<Question> | undefined>,
+	namesOfAssignedLabels: string[] = [],
 ): ScoresOfOneTriageQuestion[] {
 	const sortableProbability = ({ probability }: { probability: number }) =>
 		Number.isNaN(probability) ? -1 : probability;
 	const byDescendingProbability = (first: { probability: number }, second: { probability: number }) =>
 		sortableProbability(second) - sortableProbability(first);
-	const scoresOfLabels = labels.map((label, index) => {
-		const answer = answers[`label${index}`];
-		return { name: label.name, probability: answer?.type === 'noul' ? answer.noul : Number.NaN };
-	});
+	const assigned = new Set(namesOfAssignedLabels.map(lower));
+	const cutoffs = { assign: threshold.toFixed(2), remove: cutoffBelowWhichAnAssignedTopicalLabelIsRemoved.toFixed(2) };
 	const scores: ScoresOfOneTriageQuestion[] = [{
 		subject: 'labels',
-		rule: `every label at or above ${threshold.toFixed(2)} is assigned`,
-		options: scoresOfLabels.toSorted(byDescendingProbability),
-		picked: scoresOfLabels.filter((label) => label.probability >= threshold).map((label) => label.name),
+		rule:
+			`every label at or above ${cutoffs.assign} is assigned, and an assigned label below ${cutoffs.remove} is removed when it also scores below ${cutoffs.remove} as a maintainer decision`,
+		options: labels.map((label, index): ScoresOfOneTriageQuestion['options'][number] => {
+			const probability = noulProbability(answers[`label${index}`]);
+			const isRemoved = assigned.has(lower(label.name))
+				&& topicalLabelIsRemoved(answers[`label${index}`], answers[`decision${index}`]);
+			return { name: label.name, probability, mark: probability >= threshold ? '+' : isRemoved ? '-' : ' ' };
+		}).toSorted(byDescendingProbability),
 	}];
+	const labelsOnTheItem = labels.flatMap((label, index) => assigned.has(lower(label.name)) ? [{ label, index }] : []);
+	if (labelsOnTheItem.length) {
+		scores.push({
+			subject: 'assigned labels as maintainer decisions',
+			rule: `a label at or above ${cutoffs.remove} records a maintainer decision and stays`,
+			options: labelsOnTheItem.map(({ label, index }) => ({
+				name: label.name,
+				probability: noulProbability(answers[`decision${index}`]),
+				mark: ' ' as const,
+			})).toSorted(byDescendingProbability),
+		});
+	}
 	for (const { key, subject, options } of choices) {
 		const answer = answers[key];
 		if (answer?.type !== 'choice') continue;
 		const pickedOption = picked(answer, options);
 		scores.push({
 			subject,
-			rule: `the most probable option is picked at or above ${threshold.toFixed(2)}, unless it is abstain`,
+			rule: `the most probable option is picked at or above ${cutoffs.assign}, unless it is abstain`,
 			options: [
 				...options.map((option, index) => ({
 					name: option.name,
 					probability: answer.probabilities[`v${index}`] ?? Number.NaN,
+					mark: option.name === pickedOption ? '+' as const : ' ' as const,
 				})),
-				{ name: 'abstain', probability: answer.probabilities.abstain ?? Number.NaN },
+				{ name: 'abstain', probability: answer.probabilities.abstain ?? Number.NaN, mark: ' ' as const },
 			].toSorted(byDescendingProbability),
-			picked: pickedOption ? [pickedOption] : [],
 		});
 	}
 	return scores;
 }
 
 export function linesOfTriageScores(scores: ScoresOfOneTriageQuestion[]): string[] {
-	return scores.flatMap(({ subject, rule, options, picked }) => [
-		`${subject}: ${rule}. Picked: ${picked.join(', ') || 'none'}`,
-		...options.map((option) =>
-			`  ${option.probability.toFixed(3)} ${picked.includes(option.name) ? '+' : ' '} ${option.name}`
-		),
-	]);
+	return scores.flatMap(({ subject, rule, options }) => {
+		const namesWithMark = (mark: MarkOfScoredOption) =>
+			options.filter((option) => option.mark === mark).map((option) => option.name);
+		const removed = namesWithMark('-');
+		return [
+			`${subject}: ${rule}. Picked: ${namesWithMark('+').join(', ') || 'none'}${
+				removed.length ? `. Removed: ${removed.join(', ')}` : ''
+			}`,
+			...options.map((option) => `  ${option.probability.toFixed(3)} ${option.mark} ${option.name}`),
+		];
+	});
 }
 
 // https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#grouping-log-lines: the runner folds the lines between ::group:: and ::endgroup::.
@@ -856,6 +886,9 @@ async function main(options: TriageOptions, out: TriageOutput) {
 	);
 }
 
+const namesOfLabelsOf = (item: { labels: (string | { name?: string })[] }) =>
+	item.labels.map((label) => typeof label === 'string' ? label : label.name ?? '').filter(Boolean);
+
 async function triageOneTarget(
 	{ gh, ai, target, apply, allowed, writeScores }: {
 		gh: Octokit;
@@ -916,6 +949,18 @@ async function triageOneTarget(
 			},
 		);
 	});
+	const namesOfLabelsOnTheItem = new Set(namesOfLabelsOf(item).map(lower));
+	labels.forEach((label, i) => {
+		if (!namesOfLabelsOnTheItem.has(lower(label.name))) return;
+		questions[`decision${i}`] = noul(
+			`Does the label ${
+				JSON.stringify(label.name)
+			} record a maintainer decision, an approval, a workflow state or an automation command, rather than the subject of the work? ${
+				label.description ?? ''
+			}`,
+			{ false: 'The label names a topic, a component or a kind of work, such as bug, documentation or ci.' },
+		);
+	});
 	if (types.length) questions.issueType = pick('Which repository issue type describes this work?', types);
 	const fieldOptions = new Map<number, { name: string; options: Option[] }>();
 	for (const field of fields) {
@@ -940,10 +985,19 @@ async function triageOneTarget(
 	}
 	writeScores?.(
 		nameOfTriageTarget(target),
-		linesOfTriageScores(scoresOfTriageAnswers(labels, [
-			{ key: 'issueType', subject: 'issue type', options: types },
-			...[...fieldOptions].map(([id, { name, options }]) => ({ key: `field${id}`, subject: `field ${name}`, options })),
-		], answers)),
+		linesOfTriageScores(scoresOfTriageAnswers(
+			labels,
+			[
+				{ key: 'issueType', subject: 'issue type', options: types },
+				...[...fieldOptions].map(([id, { name, options }]) => ({
+					key: `field${id}`,
+					subject: `field ${name}`,
+					options,
+				})),
+			],
+			answers,
+			namesOfLabelsOf(item),
+		)),
 	);
 	const matched = labels.filter((_, i) => {
 		const answer = answers[`label${i}`];
@@ -955,12 +1009,19 @@ async function triageOneTarget(
 	if (current.title !== item.title || current.body !== item.body) {
 		throw new Error('Item edited during triage. Run again.');
 	}
-	const assigned = current.labels.map((l) => typeof l === 'string' ? l : l.name ?? '').filter(Boolean);
+	const assigned = namesOfLabelsOf(current);
 	const has = new Set(assigned.map(lower));
 	const other = catalog.find((l) => lower(l.name) === fallback)?.name ?? fallback;
 	const add = matched.filter((name) => !has.has(lower(name)));
-	const specific = assigned.some((name) => lower(name) !== fallback && (!allowed || allowed.has(lower(name))))
-		|| matched.length > 0;
+	const namesOfLabelsToRemove = new Set(
+		labels.filter((_, i) => topicalLabelIsRemoved(answers[`label${i}`], answers[`decision${i}`]))
+			.map((label) => lower(label.name)),
+	);
+	const remove = assigned.filter((name) => namesOfLabelsToRemove.has(lower(name)));
+	const specific =
+		assigned.some((name) =>
+			isTopicalLabel({ name }) && !namesOfLabelsToRemove.has(lower(name)) && (!allowed || allowed.has(lower(name)))
+		) || matched.length > 0;
 	if (!specific && !has.has(fallback)) add.push(other);
 	const removeOther = specific && has.has(fallback);
 	const type = !existingType(current) ? picked(answers.issueType, types) : undefined;
@@ -984,7 +1045,7 @@ async function triageOneTarget(
 		mode: apply ? 'apply' : 'preview',
 		url: item.html_url,
 		addLabels: add,
-		removeLabels: removeOther ? [other] : [],
+		removeLabels: [...remove, ...(removeOther ? [other] : [])],
 		issueType: type,
 		fields: Object.fromEntries(updates.map((u) => [u.name, u.value])),
 	});
@@ -1003,6 +1064,7 @@ async function triageOneTarget(
 			throw new Error('A requested label was not applied. Check the repository label catalog and token permissions.');
 		}
 	}
+	for (const name of remove) await gh.rest.issues.removeLabel({ ...target, name });
 	if (removeOther) await gh.rest.issues.removeLabel({ ...target, name: other });
 	if (type) {
 		const res = await gh.request('PATCH /repos/{owner}/{repo}/issues/{issue_number}', { ...target, type });

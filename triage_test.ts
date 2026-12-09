@@ -24,6 +24,7 @@ import {
 	resolveRepositoryOfTriageTargetSelection,
 	runAction,
 	scoresOfTriageAnswers,
+	topicalLabelIsRemoved,
 	triageAddsLittleValue,
 	triageEveryTarget,
 	triageEveryTargetThenReportLowTriageValue,
@@ -178,8 +179,14 @@ Deno.test('detects the triggering pull request from GITHUB_EVENT_PATH', async ()
 	});
 });
 
-Deno.test('asks for the target input on events without an issue or pull request', () => {
-	assertThrows(() => triageTargetOfTriggeringGitHubActionsEvent({ inputs: {} }), Error, 'Set the target input.');
+Deno.test('targets every unlabeled item on events without an issue or pull request', () => {
+	assertEquals(triageTargetOfTriggeringGitHubActionsEvent({ inputs: {} }), 'unlabeled:all');
+	assertEquals(triageTargetOfTriggeringGitHubActionsEvent(null), 'unlabeled:all');
+	assertEquals(parseTriageTargetSelections(['unlabeled:all']), [{
+		entry: 'unlabeled:all',
+		state: 'all',
+		onlyUnlabeled: true,
+	}]);
 });
 
 Deno.test('reports a missing GITHUB_EVENT_PATH', async () => {
@@ -1078,7 +1085,7 @@ Deno.test('lists the probability of every label and option with the cutoff and t
 		},
 	);
 	assertEquals(linesOfTriageScores(scores), [
-		'labels: every label at or above 0.80 is assigned. Picked: ci, dependencies',
+		'labels: every label at or above 0.80 is assigned, and an assigned label below 0.30 is removed when it also scores below 0.30 as a maintainer decision. Picked: dependencies, ci',
 		'  0.970 + dependencies',
 		'  0.800 + ci',
 		'  0.120   bug',
@@ -1096,7 +1103,10 @@ Deno.test('lists the probability of every label and option with the cutoff and t
 	]);
 	assertEquals(
 		linesOfTriageScores(scoresOfTriageAnswers([{ name: 'ci' }], [], {})),
-		['labels: every label at or above 0.80 is assigned. Picked: none', '  NaN   ci'],
+		[
+			'labels: every label at or above 0.80 is assigned, and an assigned label below 0.30 is removed when it also scores below 0.30 as a maintainer decision. Picked: none',
+			'  NaN   ci',
+		],
 	);
 });
 
@@ -1105,4 +1115,46 @@ Deno.test('folds lines into a GitHub Actions log group', () => {
 		gitHubActionsLogGroup('Scores of octo/x#7', ['a', 'b']),
 		'::group::Scores of octo/x#7\na\nb\n::endgroup::\n',
 	);
+});
+
+Deno.test('removes an assigned label only when it scores low as a topic and as a maintainer decision', () => {
+	const noulOf = (noul: number) => ({ type: 'noul' as const, noul });
+	assertEquals(topicalLabelIsRemoved(noulOf(0.18), noulOf(0.05)), true);
+	assertEquals(topicalLabelIsRemoved(noulOf(0.29), noulOf(0.29)), true);
+	assertEquals(topicalLabelIsRemoved(noulOf(0.30), noulOf(0.05)), false);
+	assertEquals(topicalLabelIsRemoved(noulOf(0.05), noulOf(0.30)), false);
+	assertEquals(topicalLabelIsRemoved(noulOf(0.05), undefined), false);
+	assertEquals(topicalLabelIsRemoved(undefined, noulOf(0.05)), false);
+	assertEquals(
+		topicalLabelIsRemoved(noulOf(0.05), { type: 'choice', choice: 'v0', confidence: 1, probabilities: { v0: 1 } }),
+		false,
+	);
+});
+
+Deno.test('marks removed labels and lists assigned labels as maintainer decisions', () => {
+	const scores = scoresOfTriageAnswers(
+		[{ name: 'bug' }, { name: 'wontfix' }, { name: 'ci' }, { name: 'dependencies' }],
+		[],
+		{
+			label0: { type: 'noul', noul: 0.18 },
+			label1: { type: 'noul', noul: 0.05 },
+			label2: { type: 'noul', noul: 0.9 },
+			label3: { type: 'noul', noul: 0.5 },
+			decision0: { type: 'noul', noul: 0.04 },
+			decision1: { type: 'noul', noul: 0.92 },
+			decision3: { type: 'noul', noul: 0.1 },
+		},
+		['Bug', 'wontfix', 'dependencies'],
+	);
+	assertEquals(linesOfTriageScores(scores), [
+		'labels: every label at or above 0.80 is assigned, and an assigned label below 0.30 is removed when it also scores below 0.30 as a maintainer decision. Picked: ci. Removed: bug',
+		'  0.900 + ci',
+		'  0.500   dependencies',
+		'  0.180 - bug',
+		'  0.050   wontfix',
+		'assigned labels as maintainer decisions: a label at or above 0.30 records a maintainer decision and stays. Picked: none',
+		'  0.920   wontfix',
+		'  0.100   dependencies',
+		'  0.040   bug',
+	]);
 });
