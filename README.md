@@ -39,16 +39,16 @@ jobs:
         with:
           typesafe-api-key: ${{ secrets.TYPESAFE_API_KEY }}
           labels: ${{ vars.TRIAGE_LABELS }}
-          target: ${{ inputs.number && format('{0}#{1}', github.repository, inputs.number) || '' }}
+          target: ${{ inputs.number }}
 ```
 
-| Input              | Default                                                       | Purpose                                                                                                                                       |
-| ------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `typesafe-api-key` | `${{ env.TYPESAFE_API_KEY }}`                                 | Credential for the TypeSafe classifier. A nonempty input takes precedence.                                                                    |
-| `token`            | `${{ env.GITHUB_TOKEN \|\| env.GH_TOKEN \|\| github.token }}` | A nonempty input takes precedence. Override when the target or its issue metadata requires a different token.                                 |
-| `target`           | Issue or PR that triggered the workflow                       | Accepts `owner/repo#123` or a GitHub issue or PR URL. Supply it explicitly for manual or scheduled runs.                                      |
-| `labels`           | All existing labels are candidates                            | Provide a JSON array such as `["bug","documentation"]` to limit classification to topical labels. The `other` fallback is handled separately. |
-| `apply`            | `"true"`                                                      | Set to `"false"` to preview. Preview still calls TypeSafe.                                                                                    |
+| Input              | Default                                                       | Purpose                                                                                                                                                                                       |
+| ------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `typesafe-api-key` | `${{ env.TYPESAFE_API_KEY }}`                                 | Credential for the TypeSafe classifier. A nonempty input takes precedence.                                                                                                                    |
+| `token`            | `${{ env.GITHUB_TOKEN \|\| env.GH_TOKEN \|\| github.token }}` | A nonempty input takes precedence. Override when the target or its issue metadata requires a different token.                                                                                 |
+| `target`           | Issue or PR that triggered the workflow                       | Accepts a GitHub issue or PR URL, `owner/repo#123`, `repo@123` or `123`. The workflow's repository supplies a missing owner or repository. Supply it explicitly for manual or scheduled runs. |
+| `labels`           | All existing labels are candidates                            | Provide a JSON array such as `["bug","documentation"]` to limit classification to topical labels. The `other` fallback is handled separately.                                                 |
+| `apply`            | `"true"`                                                      | Set to `"false"` to preview. Preview still calls TypeSafe.                                                                                                                                    |
 
 ## TypeSafe credential
 

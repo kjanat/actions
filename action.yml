@@ -7,7 +7,7 @@ inputs:
   token:
     description: GitHub token for the target repository. Falls back to the caller's GITHUB_TOKEN or GH_TOKEN, then github.token.
   target:
-    description: GitHub issue or pull request URL or owner/repo#number. Defaults to the triggering item.
+    description: GitHub issue or pull request URL, owner/repo#number, repo@number or a bare number. Defaults to the issue or pull request that triggered the workflow.
   labels:
     description: Optional JSON array of existing labels the classifier may consider.
   apply:
@@ -26,7 +26,6 @@ runs:
       shell: actions-shell deno {0}
       env:
         TRIAGE_INPUTS: ${{ toJSON(inputs) }}
-        TRIAGE_EVENT_TARGET: ${{ format('{0}#{1}', github.repository, github.event.issue.number || github.event.pull_request.number) }}
         TRIAGE_CONTEXT_TOKEN: ${{ github.token }}
       run: |
         import { join, toFileUrl } from "jsr:@std/path@1";

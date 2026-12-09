@@ -14,16 +14,83 @@ type Target = { owner: string; repo: string; issue_number: number };
 type Field = { __typename: string; name: string; fullDatabaseId: string | number; options?: Option[] };
 type Value = { issue_field_id: number; issue_field_name: string; value: string | number | null };
 type Update = { field_id: number; name: string; value: string };
-type TriageOptions = { target: string; apply: boolean; token?: string; apiKey?: string; labels?: string };
+type TriageTargetReference = { owner?: string; repo?: string; issueOrPullRequestNumber: number };
+type TriageOptions = {
+	target: string;
+	apply: boolean;
+	token?: string;
+	apiKey?: string;
+	labels?: string;
+	repositoryOfGitHubActionsWorkflowRun?: string;
+};
 type TriageOutput = Pick<Out, 'json' | 'warn'>;
 
-function parseTarget(input: string): Target {
-	const url = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:issues|pull)\/(\d+)\/?(?:[?#].*)?$/.exec(input);
-	const match = url ?? /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(input);
-	if (!match || !Number.isSafeInteger(+match[3]) || +match[3] < 1) {
-		throw new Error("Expected 'owner/repo#123' or a GitHub issue or pull request URL.");
+const gitHubHostPrefixPattern =
+	/^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/|(?:https?:\/\/)?api\.github\.com\/repos\/|(?:ssh:\/\/)?git@github\.com[:/])/i;
+const numberOnlyTriageTargetPattern = /^[#@!]?(?<number>\d+)$/;
+const repositoryAndNumberTriageTargetPattern =
+	/^(?:(?<owner>[\w.-]+)\/)?(?<repo>(?!(?:issues?|pulls?)\/)[\w.-]+?)(?:\.git)?(?:\/(?:issues?|pulls?)\/|\/|\s*[#@!:]\s*|\s+)(?<number>\d+)(?:[/?#].*)?$/i;
+
+export function parseLenientTriageTargetReference(input: string): TriageTargetReference {
+	const withoutGitHubHost = input.trim().replace(gitHubHostPrefixPattern, '');
+	const groups = (numberOnlyTriageTargetPattern.exec(withoutGitHubHost)
+		?? repositoryAndNumberTriageTargetPattern.exec(withoutGitHubHost))?.groups;
+	const issueOrPullRequestNumber = Number(groups?.number);
+	if (!groups || !Number.isSafeInteger(issueOrPullRequestNumber) || issueOrPullRequestNumber < 1) {
+		throw new Error(
+			"Expected an issue or pull request reference such as 'owner/repo#123', 'repo@123', '123' or a GitHub URL.",
+		);
 	}
-	return { owner: match[1], repo: match[2], issue_number: +match[3] };
+	return { owner: groups.owner || undefined, repo: groups.repo || undefined, issueOrPullRequestNumber };
+}
+
+export async function resolveTriageTargetReference(
+	reference: TriageTargetReference,
+	repositoryOfGitHubActionsWorkflowRun: string | undefined,
+	lookUpAuthenticatedGitHubUserLogin: () => Promise<string>,
+): Promise<Target> {
+	const issue_number = reference.issueOrPullRequestNumber;
+	if (reference.owner && reference.repo) return { owner: reference.owner, repo: reference.repo, issue_number };
+	const [workflowRunOwner, workflowRunRepo] = repositoryOfGitHubActionsWorkflowRun?.split('/') ?? [];
+	if (reference.repo) {
+		return {
+			owner: workflowRunOwner || await lookUpAuthenticatedGitHubUserLogin(),
+			repo: reference.repo,
+			issue_number,
+		};
+	}
+	if (!workflowRunOwner || !workflowRunRepo) {
+		throw new Error(`Name the repository of #${issue_number}, for example 'owner/repo#${issue_number}'.`);
+	}
+	return { owner: workflowRunOwner, repo: workflowRunRepo, issue_number };
+}
+
+export async function lookUpAuthenticatedGitHubUserLogin(gh: Octokit): Promise<string> {
+	return (await gh.rest.users.getAuthenticated()).data.login;
+}
+
+function propertyOfUnknownObject(value: unknown, name: string): unknown {
+	return typeof value === 'object' && value !== null && Object.hasOwn(value, name)
+		? Reflect.get(value, name)
+		: undefined;
+}
+
+export function issueOrPullRequestNumberFromGitHubActionsEventPayload(eventPayload: unknown): number | undefined {
+	for (const eventPayloadProperty of ['issue', 'pull_request']) {
+		const number = propertyOfUnknownObject(propertyOfUnknownObject(eventPayload, eventPayloadProperty), 'number');
+		if (typeof number === 'number') return number;
+	}
+}
+
+export async function triageTargetOfTriggeringGitHubActionsEvent(): Promise<string> {
+	const eventPayloadPath = Deno.env.get('GITHUB_EVENT_PATH');
+	if (!eventPayloadPath) throw new Error('GITHUB_EVENT_PATH is missing.');
+	const eventPayload: unknown = JSON.parse(await Deno.readTextFile(eventPayloadPath));
+	const number = issueOrPullRequestNumberFromGitHubActionsEventPayload(eventPayload);
+	if (number === undefined) {
+		throw new Error('Set the target input. Only issue and pull request events supply a default target.');
+	}
+	return String(number);
 }
 
 async function githubToken() {
@@ -175,10 +242,9 @@ async function ensureFallback(gh: Octokit, owner: string, repo: string) {
 
 async function main(options: TriageOptions, out: TriageOutput) {
 	const { apply } = options;
-	const target = parseTarget(options.target);
+	const targetReference = parseLenientTriageTargetReference(options.target);
 	const apiKey = options.apiKey?.trim();
 	if (!apiKey) throw new Error('Set the typesafe-api-key input or the TYPESAFE_API_KEY environment variable.');
-	const { owner, repo, issue_number } = target;
 	const allowed = labelAllowlist(options.labels);
 	const token = options.token ?? await githubToken();
 	if (!token) throw new Error("Set the token input or supply GITHUB_TOKEN or GH_TOKEN in the caller's environment.");
@@ -186,6 +252,12 @@ async function main(options: TriageOptions, out: TriageOutput) {
 	gh.hook.before('request', (request) => {
 		request.headers['x-github-api-version'] = '2026-03-10';
 	});
+	const target = await resolveTriageTargetReference(
+		targetReference,
+		options.repositoryOfGitHubActionsWorkflowRun,
+		() => lookUpAuthenticatedGitHubUserLogin(gh),
+	);
+	const { owner, repo, issue_number } = target;
 	const ai = new TypeSafeClient({ apiKey, compression: false });
 	const getItem = async () => (await gh.rest.issues.get(target)).data;
 	const [item, catalog] = await Promise.all([
@@ -337,7 +409,7 @@ export async function runAction() {
 	}
 	const actionInputs = inputs;
 	const input = (name: string): string | undefined => {
-		const value: unknown = Object.hasOwn(actionInputs, name) ? Reflect.get(actionInputs, name) : undefined;
+		const value = propertyOfUnknownObject(actionInputs, name);
 		if (value === undefined || typeof value === 'string') return value;
 		throw new Error(`The ${name} input must be a string.`);
 	};
@@ -350,18 +422,19 @@ export async function runAction() {
 		stderr: (text) => Deno.stderr.writeSync(encoder.encode(text)),
 	});
 	await main({
-		target: input('target') || Deno.env.get('TRIAGE_EVENT_TARGET') || '',
+		target: input('target') || await triageTargetOfTriggeringGitHubActionsEvent(),
 		apply: apply === 'true',
 		token: input('token') || Deno.env.get('GITHUB_TOKEN') || Deno.env.get('GH_TOKEN')
 			|| Deno.env.get('TRIAGE_CONTEXT_TOKEN') || '',
 		apiKey: input('typesafe-api-key') || Deno.env.get('TYPESAFE_API_KEY'),
 		labels: input('labels'),
+		repositoryOfGitHubActionsWorkflowRun: Deno.env.get('GITHUB_REPOSITORY'),
 	}, out);
 }
 
 const triage = command('triage')
 	.description('Classify a GitHub issue or pull request.')
-	.arg('target', arg.string().describe('GitHub issue or pull request URL or owner/repo#number.'))
+	.arg('target', arg.string().describe('GitHub issue or pull request URL, owner/repo#number or repo@number.'))
 	.flag('apply', flag.boolean().default(true).describe('Write the suggested changes to GitHub.'))
 	.action(async ({ args, flags, out }) => {
 		const { target } = args;
@@ -372,6 +445,7 @@ const triage = command('triage')
 				apply,
 				apiKey: Deno.env.get('TYPESAFE_API_KEY'),
 				labels: Deno.env.get('TRIAGE_LABELS'),
+				repositoryOfGitHubActionsWorkflowRun: Deno.env.get('GITHUB_REPOSITORY'),
 			}, out);
 		} catch (error) {
 			throw new CLIError(error instanceof Error ? error.message : String(error), { code: 'TRIAGE_FAILED' });
