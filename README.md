@@ -42,14 +42,39 @@ jobs:
           target: ${{ inputs.number }}
 ```
 
-| Input              | Default                                                       | Purpose                                                                                                                                                                                                                                                                                               |
-| ------------------ | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `typesafe-api-key` | `${{ env.TYPESAFE_API_KEY }}`                                 | Credential for the TypeSafe classifier. A nonempty input takes precedence.                                                                                                                                                                                                                            |
-| `token`            | `${{ env.GITHUB_TOKEN \|\| env.GH_TOKEN \|\| github.token }}` | A nonempty input takes precedence. Override when the target or its issue metadata requires a different token.                                                                                                                                                                                         |
-| `target`           | Issue or PR that triggered the workflow                       | Accepts a GitHub issue or PR URL, `owner/repo#123`, `repo@123` or `123`. The workflow's repository supplies a missing owner or repository. Supply it explicitly for manual or scheduled runs.                                                                                                         |
-| `labels`           | All existing labels are candidates                            | Provide a JSON array such as `["bug","documentation"]` to limit classification to topical labels. The `other` fallback is handled separately.                                                                                                                                                         |
-| `allowed-bots`     | None                                                          | Bot accounts whose activity may trigger triage, separated by commas or whitespace. `renovate` allows the account everywhere, `dependabot:pr` only on pull requests and `renovate:issue` only on issues. The action skips runs that any other bot triggered, before any request to GitHub or TypeSafe. |
-| `apply`            | `"true"`                                                      | Set to `"false"` to preview. Preview still calls TypeSafe.                                                                                                                                                                                                                                            |
+| Input              | Default                                                       | Purpose                                                                                                                                                                                       |
+| ------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `typesafe-api-key` | `${{ env.TYPESAFE_API_KEY }}`                                 | Credential for the TypeSafe classifier. A nonempty input takes precedence.                                                                                                                    |
+| `token`            | `${{ env.GITHUB_TOKEN \|\| env.GH_TOKEN \|\| github.token }}` | A nonempty input takes precedence. Override when the target or its issue metadata requires a different token.                                                                                 |
+| `target`           | Issue or PR that triggered the workflow                       | Accepts a GitHub issue or PR URL, `owner/repo#123`, `repo@123` or `123`. The workflow's repository supplies a missing owner or repository. Supply it explicitly for manual or scheduled runs. |
+| `labels`           | All existing labels are candidates                            | Provide a JSON array such as `["bug","documentation"]` to limit classification to topical labels. The `other` fallback is handled separately.                                                 |
+| `allowed-bots`     | None                                                          | Rules for bot accounts whose activity may trigger triage. See [Bot activity](#bot-activity).                                                                                                  |
+| `apply`            | `"true"`                                                      | Set to `"false"` to preview. Preview still calls TypeSafe.                                                                                                                                    |
+
+## Bot activity
+
+The action skips a run that a bot account triggered, before any request to GitHub or TypeSafe. `allowed-bots` lists the exceptions. Separate entries with commas, spaces or newlines.
+
+An entry starts with a bot account name. `*` matches any run of characters, case is ignored and the `[bot]` suffix is optional. Qualifiers follow the name, each after a colon, in any order:
+
+| Qualifier                                          | The entry matches                                         |
+| -------------------------------------------------- | --------------------------------------------------------- |
+| `pr` or `issue`                                    | events on pull requests or on issues                      |
+| `comment`                                          | comments                                                  |
+| `opened`, `edited`, `synchronize`, `reopened`, ... | events with that activity type                            |
+| `"Dependency Dashboard"`                           | items with that title. `*` matches any run of characters. |
+
+An entry that starts with `!` disallows what it matches. The last matching entry decides.
+
+```yaml
+with:
+  allowed-bots: |
+    *
+    !*:comment
+    !renovate:issue:"Dependency Dashboard"
+```
+
+These rules allow every bot, skip bot comments and skip Renovate's activity on its Dependency Dashboard issue.
 
 ## TypeSafe credential
 

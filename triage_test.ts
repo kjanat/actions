@@ -2,11 +2,11 @@ import { assertEquals, assertRejects, assertThrows } from 'jsr:@std/assert@1';
 import { Octokit } from 'npm:@octokit/rest@22.0.1';
 import {
 	botAccountNameThatTriggeredGitHubActionsEvent,
-	disallowedBotAccountNameThatTriggeredGitHubActionsEvent,
+	disallowedBotThatTriggeredGitHubActionsEvent,
 	issueOrPullRequestNumberFromGitHubActionsEventPayload,
 	kindOfGitHubActionsEventPayload,
 	lookUpAuthenticatedGitHubUserLogin,
-	parseAllowedBotAccounts,
+	parseAllowedBotRules,
 	parseLenientTriageTargetReference,
 	readGitHubActionsEventPayload,
 	resolveTriageTargetReference,
@@ -173,31 +173,6 @@ const renovateCommentedOnPullRequest = {
 };
 const renovateDispatchedWorkflow = { inputs: {}, sender: { login: 'renovate[bot]', type: 'Bot' } };
 
-Deno.test('parses allowed bot accounts with and without a pull request or issue scope', () => {
-	assertEquals(parseAllowedBotAccounts(undefined), new Map());
-	assertEquals(parseAllowedBotAccounts(''), new Map());
-	assertEquals(
-		parseAllowedBotAccounts(' Renovate[bot]:issue, dependabot:PR\ngithub-actions[BOT] mergify:pull_request '),
-		new Map([
-			['renovate', new Set(['issue'])],
-			['dependabot', new Set(['pull request'])],
-			['github-actions', new Set(['issue', 'pull request', 'other event'])],
-			['mergify', new Set(['pull request'])],
-		]),
-	);
-	assertEquals(
-		parseAllowedBotAccounts('renovate:pr renovate:issues'),
-		new Map([['renovate', new Set(['pull request', 'issue'])]]),
-	);
-});
-
-Deno.test('rejects allowed bot entries with an unknown scope, an empty name or surplus parts', () => {
-	assertThrows(() => parseAllowedBotAccounts('renovate:discussion'), Error, "must end in ':pr' or ':issue'");
-	assertThrows(() => parseAllowedBotAccounts('renovate:'), Error, "must end in ':pr' or ':issue'");
-	assertThrows(() => parseAllowedBotAccounts(':pr'), Error, "must look like 'name', 'name:pr' or 'name:issue'");
-	assertThrows(() => parseAllowedBotAccounts('a:pr:issue'), Error, "must look like 'name', 'name:pr' or 'name:issue'");
-});
-
 Deno.test('classifies event payloads as issue, pull request or other event', () => {
 	assertEquals(kindOfGitHubActionsEventPayload(renovateEditedIssue), 'issue');
 	assertEquals(kindOfGitHubActionsEventPayload(renovateSynchronizedPullRequest), 'pull request');
@@ -214,27 +189,138 @@ Deno.test('names the bot account that triggered an event', () => {
 	}
 });
 
-Deno.test('disallows bots that the allowed bot accounts omit', () => {
-	const disallowed = disallowedBotAccountNameThatTriggeredGitHubActionsEvent;
-	assertEquals(disallowed(renovateEditedIssue, new Map()), 'renovate[bot]');
-	assertEquals(disallowed(renovateEditedIssue, parseAllowedBotAccounts('dependabot')), 'renovate[bot]');
-	assertEquals(disallowed(renovateEditedIssue, parseAllowedBotAccounts('Renovate')), undefined);
-	assertEquals(disallowed(renovateEditedIssue, parseAllowedBotAccounts('renovate[bot]')), undefined);
-	assertEquals(disallowed(humanEditedIssue, new Map()), undefined);
+const renovateEditedDependencyDashboard = {
+	action: 'edited',
+	issue: { number: 631, title: 'Dependency Dashboard' },
+	sender: { login: 'renovate[bot]', type: 'Bot' },
+};
+const dependabotOpenedPullRequest = {
+	action: 'opened',
+	pull_request: { number: 9, title: 'Bump deno from 2.9.7 to 2.9.8' },
+	sender: { login: 'dependabot[bot]', type: 'Bot' },
+};
+const renovateCommentedOnIssue = {
+	action: 'created',
+	comment: { id: 1 },
+	issue: { number: 12, title: 'Crash on startup' },
+	sender: { login: 'renovate[bot]', type: 'Bot' },
+};
+
+function skipDecision(eventPayload: unknown, allowedBots: string | undefined) {
+	return disallowedBotThatTriggeredGitHubActionsEvent(eventPayload, parseAllowedBotRules(allowedBots));
+}
+
+Deno.test('disallows every bot by default and names the default as the decision', () => {
+	assertEquals(skipDecision(renovateEditedIssue, undefined), {
+		botAccountName: 'renovate[bot]',
+		decidingAllowedBotsEntry: undefined,
+	});
+	assertEquals(skipDecision(renovateEditedIssue, ''), {
+		botAccountName: 'renovate[bot]',
+		decidingAllowedBotsEntry: undefined,
+	});
+	assertEquals(skipDecision(renovateEditedIssue, 'dependabot')?.botAccountName, 'renovate[bot]');
+	assertEquals(skipDecision(humanEditedIssue, undefined), undefined);
 });
 
-Deno.test('allows a scoped bot only on events of that scope', () => {
-	const disallowed = disallowedBotAccountNameThatTriggeredGitHubActionsEvent;
-	const onPullRequests = parseAllowedBotAccounts('renovate:pr');
-	const onIssues = parseAllowedBotAccounts('renovate:issue');
-	assertEquals(disallowed(renovateSynchronizedPullRequest, onPullRequests), undefined);
-	assertEquals(disallowed(renovateCommentedOnPullRequest, onPullRequests), undefined);
-	assertEquals(disallowed(renovateEditedIssue, onPullRequests), 'renovate[bot]');
-	assertEquals(disallowed(renovateDispatchedWorkflow, onPullRequests), 'renovate[bot]');
-	assertEquals(disallowed(renovateEditedIssue, onIssues), undefined);
-	assertEquals(disallowed(renovateSynchronizedPullRequest, onIssues), 'renovate[bot]');
-	assertEquals(disallowed(renovateCommentedOnPullRequest, onIssues), 'renovate[bot]');
-	assertEquals(disallowed(renovateDispatchedWorkflow, parseAllowedBotAccounts('renovate')), undefined);
+Deno.test('matches bot account names without case, without the bot suffix and with wildcards', () => {
+	for (
+		const allowedBots of ['Renovate', 'renovate[bot]', 'RENOVATE[BOT]', '*', 'reno*', '*vate', ' dependabot,renovate ']
+	) {
+		assertEquals(skipDecision(renovateEditedIssue, allowedBots), undefined, allowedBots);
+	}
+	for (const allowedBots of ['renovat', 'renovate-pro', 'r.novate', 'depend*']) {
+		assertEquals(skipDecision(renovateEditedIssue, allowedBots)?.botAccountName, 'renovate[bot]', allowedBots);
+	}
+});
+
+Deno.test('limits an entry to pull requests or issues', () => {
+	for (const scope of ['pr', 'PRs', 'pull', 'pull_request', 'pull-requests']) {
+		assertEquals(skipDecision(renovateSynchronizedPullRequest, `renovate:${scope}`), undefined, scope);
+		assertEquals(skipDecision(renovateCommentedOnPullRequest, `renovate:${scope}`), undefined, scope);
+		assertEquals(skipDecision(renovateEditedIssue, `renovate:${scope}`)?.botAccountName, 'renovate[bot]', scope);
+		assertEquals(skipDecision(renovateDispatchedWorkflow, `renovate:${scope}`)?.botAccountName, 'renovate[bot]', scope);
+	}
+	for (const scope of ['issue', 'Issues']) {
+		assertEquals(skipDecision(renovateEditedIssue, `renovate:${scope}`), undefined, scope);
+		assertEquals(skipDecision(renovateSynchronizedPullRequest, `renovate:${scope}`)?.botAccountName, 'renovate[bot]');
+		assertEquals(skipDecision(renovateCommentedOnPullRequest, `renovate:${scope}`)?.botAccountName, 'renovate[bot]');
+	}
+	assertEquals(skipDecision(renovateDispatchedWorkflow, 'renovate'), undefined);
+});
+
+Deno.test('limits an entry to comments or to one activity type', () => {
+	assertEquals(skipDecision(renovateCommentedOnIssue, 'renovate:comment'), undefined);
+	assertEquals(skipDecision(renovateCommentedOnIssue, 'renovate:comments:issue'), undefined);
+	assertEquals(skipDecision(renovateCommentedOnIssue, 'renovate:created'), undefined);
+	assertEquals(skipDecision(renovateEditedIssue, 'renovate:comment')?.botAccountName, 'renovate[bot]');
+	assertEquals(skipDecision(renovateEditedIssue, 'renovate:Edited'), undefined);
+	assertEquals(skipDecision(renovateEditedIssue, 'renovate:opened')?.botAccountName, 'renovate[bot]');
+	assertEquals(skipDecision(dependabotOpenedPullRequest, 'dependabot:opened:pr'), undefined);
+	assertEquals(skipDecision(dependabotOpenedPullRequest, 'dependabot:issue:opened')?.botAccountName, 'dependabot[bot]');
+});
+
+Deno.test('limits an entry to items with a matching title', () => {
+	assertEquals(skipDecision(renovateEditedDependencyDashboard, 'renovate:"Dependency Dashboard"'), undefined);
+	assertEquals(skipDecision(renovateEditedDependencyDashboard, 'renovate:"dependency*"'), undefined);
+	assertEquals(skipDecision(renovateEditedDependencyDashboard, 'renovate:issue:"*Dashboard":edited'), undefined);
+	assertEquals(
+		skipDecision(renovateEditedDependencyDashboard, 'renovate:"Dependency"')?.botAccountName,
+		'renovate[bot]',
+	);
+	assertEquals(skipDecision(dependabotOpenedPullRequest, 'dependabot:"Bump deno from 2.9.7 to 2.9.8"'), undefined);
+	assertEquals(skipDecision(dependabotOpenedPullRequest, 'dependabot:"Bump: a, b"')?.botAccountName, 'dependabot[bot]');
+	assertEquals(skipDecision(renovateDispatchedWorkflow, 'renovate:"*"'), undefined);
+	assertEquals(skipDecision(renovateDispatchedWorkflow, 'renovate:"x"')?.botAccountName, 'renovate[bot]');
+});
+
+Deno.test('keeps colons, commas and spaces inside a quoted title', () => {
+	const colonAndCommaTitle = {
+		action: 'opened',
+		pull_request: { number: 3, title: 'chore(deps): update a, b' },
+		sender: { login: 'renovate[bot]', type: 'Bot' },
+	};
+	assertEquals(skipDecision(colonAndCommaTitle, 'x renovate:"chore(deps): update a, b":pr y'), undefined);
+	assertEquals(skipDecision(colonAndCommaTitle, 'renovate:"chore(deps): *"'), undefined);
+	assertEquals(skipDecision(colonAndCommaTitle, 'renovate:"chore.deps.: *"')?.botAccountName, 'renovate[bot]');
+});
+
+Deno.test('lets the last matching entry decide', () => {
+	const policy = `
+		*
+		!*:comment
+		!renovate:issue:"Dependency Dashboard"
+		dependabot:pr:opened
+	`;
+	assertEquals(skipDecision(renovateEditedIssue, policy), undefined);
+	assertEquals(skipDecision(renovateSynchronizedPullRequest, policy), undefined);
+	assertEquals(skipDecision(dependabotOpenedPullRequest, policy), undefined);
+	assertEquals(skipDecision(renovateCommentedOnIssue, policy), {
+		botAccountName: 'renovate[bot]',
+		decidingAllowedBotsEntry: '!*:comment',
+	});
+	assertEquals(skipDecision(renovateEditedDependencyDashboard, policy), {
+		botAccountName: 'renovate[bot]',
+		decidingAllowedBotsEntry: '!renovate:issue:"Dependency Dashboard"',
+	});
+	assertEquals(skipDecision(renovateEditedDependencyDashboard, '!renovate:"Dependency Dashboard" *'), undefined);
+	assertEquals(skipDecision(humanEditedIssue, '!*'), undefined);
+});
+
+Deno.test('rejects malformed allowed bot entries', () => {
+	const rejects = (allowedBots: string, problem: string) =>
+		assertThrows(() => parseAllowedBotRules(allowedBots), Error, problem, allowedBots);
+	rejects('renovate:discussion', "has the unknown qualifier 'discussion'");
+	rejects('renovate:', "has the unknown qualifier ''");
+	rejects('renovate:isue', "has the unknown qualifier 'isue'");
+	rejects(':pr', "must start with a bot account name or '*'");
+	rejects('!', "must start with a bot account name or '*'");
+	rejects('"Dependency Dashboard"', "must start with a bot account name or '*'");
+	rejects('renovate:pr:issue', "names both ':pr' and ':issue' or one of them twice");
+	rejects('renovate:pr:pr', "names both ':pr' and ':issue' or one of them twice");
+	rejects('renovate:edited:opened', 'names two activities');
+	rejects('renovate:"a":"b"', 'names two titles');
+	rejects('renovate:"Dependency Dashboard', 'has an unclosed double quote');
 });
 
 async function withTriageActionInputs(actionInputs: Record<string, string>, run: () => Promise<void>) {
