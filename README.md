@@ -137,3 +137,130 @@ These rules allow every bot, skip bot comments, skip bot edits of and pushes to 
 ## TypeSafe credential
 
 Set `TYPESAFE_API_KEY` as a secret in the caller repository. Pass it through `typesafe-api-key` as above, or set `TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}` in the caller's `env`. If Beepboop already holds the key, use its repository-secret delivery for that repository. The Beepboop runtime credentials action requires an active release execution. See [Beepboop credential delivery](https://github.com/kjanat/beepboop/blob/master/docs/automation.md#credentials).
+
+## Getting started
+
+Paste this prompt into a coding agent that has the `gh` CLI and a checkout of the repository to triage.
+
+````markdown
+Set up automatic issue and pull request triage in this repository with `kjanat/actions@triage`.
+
+Work through the steps in order. Run every `gh` command from the root of this repository and show me its output.
+
+1. **Workflow.** Create `.github/workflows/triage.yml` with exactly this content:
+
+   ```yaml
+   name: Triage issues and pull requests
+   on:
+     issues:
+       types: [opened, edited, reopened]
+     pull_request_target:
+       types: [opened, edited, reopened, synchronize]
+     workflow_dispatch:
+       inputs:
+         target:
+           description: Issue or pull request number
+           required: true
+           type: string
+
+   concurrency:
+     group: triage-${{ github.repository }}-${{ github.event.issue.number || github.event.pull_request.number || inputs.target }}
+     cancel-in-progress: true
+   permissions: {}
+
+   jobs:
+     triage:
+       runs-on: ubuntu-latest
+       timeout-minutes: 2
+       cancel-timeout-minutes: 1
+       environment: { deployment: false, name: triage }
+       permissions: { issues: write, pull-requests: write }
+       steps:
+         - uses: kjanat/actions@triage
+           with:
+             ${{ insert }}: ${{ inputs }}
+             typesafe-api-key: ${{ secrets.TYPESAFE_API_KEY }}
+   ```
+
+2. **Environment.** The job reads its classifier key from an environment named `triage`. Create it:
+
+   ```sh
+   gh api --method PUT "repos/{owner}/{repo}/environments/triage"
+   ```
+
+3. **Classifier key.** Ask me to run this command myself and to paste my TypeSafe API key at its prompt. Wait for my confirmation. The key stays out of this conversation, out of files and out of command arguments.
+
+   ```sh
+   gh secret set TYPESAFE_API_KEY --env triage
+   ```
+
+   Then confirm that the secret exists:
+
+   ```sh
+   gh secret list --env triage
+   ```
+
+4. **Actions policy, for a public repository.** Read the visibility:
+
+   ```sh
+   gh repo view --json visibility --jq .visibility
+   ```
+
+   Skip this step when the answer is `PRIVATE` or `INTERNAL`.
+
+   GitHub blocks the `pull_request_target` trigger in public repositories by default. A blocked run ends as "Startup failure" with the annotation "GitHub restricts `pull_request_target` on public repositories by default." An Actions policy with an event rule allows the trigger. List the policies:
+
+   ```sh
+   gh api "repos/{owner}/{repo}/actions/policies" --header "X-GitHub-Api-Version: 2026-03-10"
+   ```
+
+   When the list holds a policy for `.github/workflows/triage.yml`, read it with `gh api "repos/{owner}/{repo}/actions/policies/POLICY_ID"` and check that its `rules` hold a `restrict_action_events` rule that allows `pull_request_target`. Send the body below with `--method PUT` to that policy when the rule is missing. Otherwise create the policy:
+
+   ```sh
+   gh api --method POST "repos/{owner}/{repo}/actions/policies" \
+     --header "X-GitHub-Api-Version: 2026-03-10" --input - <<'JSON'
+   {
+     "name": "triage",
+     "enforcement": "active",
+     "conditions": {
+       "workflow_path": { "include": [".github/workflows/triage.yml"], "exclude": [] }
+     },
+     "rules": [
+       {
+         "type": "restrict_action_events",
+         "parameters": { "allowed_events": ["issues", "pull_request_target", "workflow_dispatch"] }
+       }
+     ]
+   }
+   JSON
+   ```
+
+   The triage action checks out and runs nothing from the pull request. It reads the title, the body and the changed file paths through the GitHub API. Tell me this before you create the policy, and wait for my approval.
+
+5. **Labels.** The classifier judges each label by its name and its description. List the labels:
+
+   ```sh
+   gh label list --limit 200 --json name,description
+   ```
+
+   Show me every label with an empty description and propose one sentence for each. Apply the ones I approve with `gh label edit NAME --description TEXT`.
+
+6. **Default branch.** GitHub runs `issues` and `pull_request_target` workflows from the default branch. Land the workflow file there the way this repository takes changes, and ask me before you push or open a pull request.
+
+7. **Verify.** Ask me for the number of one existing issue. Run the workflow for it and watch the run:
+
+   ```sh
+   gh workflow run triage.yml --raw-field target=NUMBER
+   gh run watch "$(gh run list --workflow triage.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
+   ```
+
+   Show me the JSON record that the triage step printed. In a public repository, also show me the newest pull request run after the next pull request event:
+
+   ```sh
+   gh run list --workflow triage.yml --event pull_request_target --limit 1
+   ```
+
+   Report a `startup_failure` conclusion together with the output of the policy list from step 4.
+````
+
+[Securely using `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) describes the default policy. [REST API endpoints for GitHub Actions policies](https://docs.github.com/en/rest/actions/policies) describes the policy body.
