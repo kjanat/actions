@@ -42,14 +42,50 @@ jobs:
           target: ${{ inputs.number }}
 ```
 
-| Input              | Default                                                        | Purpose                                                                                                                                                                                       |
-| ------------------ | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `typesafe-api-key` | `${{ env.TYPESAFE_API_KEY }}`                                  | Credential for the TypeSafe classifier. A nonempty input takes precedence.                                                                                                                    |
-| `token`            | `${{ env.GITHUB_TOKEN \|\| env.GH_TOKEN \|\| github.token }}`  | A nonempty input takes precedence. Override when the target or its issue metadata requires a different token.                                                                                 |
-| `target`           | Issue or PR that triggered the workflow                        | Accepts a GitHub issue or PR URL, `owner/repo#123`, `repo@123` or `123`. The workflow's repository supplies a missing owner or repository. Supply it explicitly for manual or scheduled runs. |
-| `labels`           | All existing labels are candidates                             | Provide a JSON array such as `["bug","documentation"]` to limit classification to topical labels. The `other` fallback is handled separately.                                                 |
-| `allowed-bots`     | Every bot, with [three exceptions](#bot-activity)              | Rules for bot accounts whose activity may trigger triage. See [Bot activity](#bot-activity).                                                                                                  |
-| `apply`            | `"true"`                                                       | Set to `"false"` to preview. Preview still calls TypeSafe.                                                                                                                                    |
+| Input              | Default                                                       | Purpose                                                                                                                                       |
+| ------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `typesafe-api-key` | `${{ env.TYPESAFE_API_KEY }}`                                 | Credential for the TypeSafe classifier. A nonempty input takes precedence.                                                                    |
+| `token`            | `${{ env.GITHUB_TOKEN \|\| env.GH_TOKEN \|\| github.token }}` | A nonempty input takes precedence. Override when the target or its issue metadata requires a different token.                                 |
+| `target`           | Issue or PR that triggered the workflow                       | One or more issues and PRs, one target per line. See [Targets](#targets). Supply it explicitly for manual or scheduled runs.                  |
+| `labels`           | All existing labels are candidates                            | Provide a JSON array such as `["bug","documentation"]` to limit classification to topical labels. The `other` fallback is handled separately. |
+| `allowed-bots`     | Every bot, with [three exceptions](#bot-activity)             | Rules for bot accounts whose activity may trigger triage. See [Bot activity](#bot-activity).                                                  |
+| `apply`            | `"true"`                                                      | Set to `"false"` to preview. Preview still calls TypeSafe.                                                                                    |
+
+## Targets
+
+A target names a repository and what to triage in it. `#`, `@`, `!`, `:`, `/` or a space separates the two. The workflow's repository supplies a missing owner or repository. Outside a workflow, the authenticated GitHub user supplies a missing owner.
+
+| Target                              | Triage covers                                    |
+| ----------------------------------- | ------------------------------------------------ |
+| `owner/repo#123`, `repo@123`, `123` | one issue or PR                                  |
+| a GitHub issue or PR URL            | one issue or PR                                  |
+| `repo@1..27`, `repo@1-27`           | every number in the range                        |
+| `repo@1,3,5-9`                      | the listed numbers and ranges                    |
+| `repo@open`, `repo@*`               | every open issue and PR                          |
+| `repo@closed`, `repo@all`           | every closed issue and PR, or every issue and PR |
+
+Qualifiers follow the numbers or stand alone, each after a colon, in any order:
+
+| Qualifier                 | Triage keeps            |
+| ------------------------- | ----------------------- |
+| `pr` or `issue`           | pull requests or issues |
+| `open`, `closed` or `all` | items in that state     |
+| `unlabeled`               | items without a label   |
+
+```sh
+triage wazero@1..27
+triage wazero@unlabeled
+triage wazero@open:pr octo/hello@12,15 https://github.com/octo/hello/issues/3
+```
+
+```yaml
+with:
+  target: |
+    wazero@open:issue:unlabeled
+    wazero@1..27:pr
+```
+
+A run with several targets triages up to eight at the same time and prints one JSON record per target. A number that names no issue or PR prints a `skip` record. A failed target prints a `fail` record, the other targets continue and the run exits with an error at the end. One target can name at most 1000 numbers.
 
 ## Bot activity
 

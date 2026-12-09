@@ -14,9 +14,20 @@ type Target = { owner: string; repo: string; issue_number: number };
 type Field = { __typename: string; name: string; fullDatabaseId: string | number; options?: Option[] };
 type Value = { issue_field_id: number; issue_field_name: string; value: string | number | null };
 type Update = { field_id: number; name: string; value: string };
-type TriageTargetReference = { owner?: string; repo?: string; issueOrPullRequestNumber: number };
+type KindOfIssueOrPullRequest = 'issue' | 'pull request';
+type RepositoryOfTriageTarget = { owner: string; repo: string };
+type TriageTargetSelection = {
+	entry: string;
+	owner?: string;
+	repo?: string;
+	issueOrPullRequestNumbers?: number[];
+	kind?: KindOfIssueOrPullRequest;
+	state?: 'open' | 'closed' | 'all';
+	onlyUnlabeled: boolean;
+};
+type TriageTargetSelectionFilter = Omit<TriageTargetSelection, 'entry' | 'owner' | 'repo'>;
 type TriageOptions = {
-	target: string;
+	targets: string[];
 	apply: boolean;
 	token?: string;
 	apiKey?: string;
@@ -30,39 +41,217 @@ const gitHubHostPrefixPattern =
 const numberOnlyTriageTargetPattern = /^[#@!]?(?<number>\d+)$/;
 const repositoryAndNumberTriageTargetPattern =
 	/^(?:(?<owner>[\w.-]+)\/)?(?<repo>(?!(?:issues?|pulls?)\/)[\w.-]+?)(?:\.git)?(?:\/(?:issues?|pulls?)\/|\/|\s*[#@!:]\s*|\s+)(?<number>\d+)(?:[/?#].*)?$/i;
+const selectionOnlyTriageTargetPattern = /^[#@!]?(?<selection>\S+)$/;
+const repositoryAndSelectionTriageTargetPattern =
+	/^(?:(?<owner>[\w.-]+)\/)?(?<repo>[\w.-]+?)(?:\.git)?(?:\/|\s*[#@!:]\s*|\s+)(?<selection>\S+)$/;
+const issueOrPullRequestNumberRangePattern = /^(?<first>\d+)(?:(?:\.{2,3}|-)(?<last>\d+))?$/;
+const largestCountOfIssueOrPullRequestNumbersInOneTriageTarget = 1000;
 
-export function parseLenientTriageTargetReference(input: string): TriageTargetReference {
-	const withoutGitHubHost = input.trim().replace(gitHubHostPrefixPattern, '');
-	const groups = (numberOnlyTriageTargetPattern.exec(withoutGitHubHost)
-		?? repositoryAndNumberTriageTargetPattern.exec(withoutGitHubHost))?.groups;
-	const issueOrPullRequestNumber = Number(groups?.number);
-	if (!groups || !Number.isSafeInteger(issueOrPullRequestNumber) || issueOrPullRequestNumber < 1) {
-		throw new Error(
-			"Expected an issue or pull request reference such as 'owner/repo#123', 'repo@123', '123' or a GitHub URL.",
-		);
-	}
-	return { owner: groups.owner || undefined, repo: groups.repo || undefined, issueOrPullRequestNumber };
+function kindOfIssueOrPullRequestFromScopeWord(scope: string): KindOfIssueOrPullRequest | undefined {
+	if (/^(?:prs?|pulls?|pull[-_ ]?requests?)$/i.test(scope)) return 'pull request';
+	if (/^issues?$/i.test(scope)) return 'issue';
 }
 
-export async function resolveTriageTargetReference(
-	reference: TriageTargetReference,
-	repositoryOfGitHubActionsWorkflowRun: string | undefined,
-	lookUpAuthenticatedGitHubUserLogin: () => Promise<string>,
-): Promise<Target> {
-	const issue_number = reference.issueOrPullRequestNumber;
-	if (reference.owner && reference.repo) return { owner: reference.owner, repo: reference.repo, issue_number };
-	const [workflowRunOwner, workflowRunRepo] = repositoryOfGitHubActionsWorkflowRun?.split('/') ?? [];
-	if (reference.repo) {
+function issueOrPullRequestNumbersOfNumberSet(entry: string, numberSet: string): number[] | undefined {
+	const numbers = new Set<number>();
+	for (const range of numberSet.split(',')) {
+		const groups = issueOrPullRequestNumberRangePattern.exec(range)?.groups;
+		if (!groups) return;
+		const first = Number(groups.first);
+		const last = Number(groups.last ?? groups.first);
+		if (![first, last].every((number) => Number.isSafeInteger(number) && number >= 1)) return;
+		if (Math.abs(last - first) >= largestCountOfIssueOrPullRequestNumbersInOneTriageTarget) {
+			throw new Error(
+				`The target '${entry}' names more than ${largestCountOfIssueOrPullRequestNumbersInOneTriageTarget} numbers.`,
+			);
+		}
+		for (let number = Math.min(first, last); number <= Math.max(first, last); number++) numbers.add(number);
+	}
+	return [...numbers].sort((smaller, larger) => smaller - larger);
+}
+
+function parseTriageTargetSelectionFilter(entry: string, selection: string): TriageTargetSelectionFilter | undefined {
+	const invalid = (problem: string) => new Error(`The target '${entry}' ${problem}.`);
+	const filter: TriageTargetSelectionFilter = { onlyUnlabeled: false };
+	for (const part of selection.split(':')) {
+		const word = lower(part);
+		const issueOrPullRequestNumbers = issueOrPullRequestNumbersOfNumberSet(entry, part);
+		const kind = kindOfIssueOrPullRequestFromScopeWord(part);
+		if (issueOrPullRequestNumbers) {
+			if (filter.issueOrPullRequestNumbers) throw invalid('names two sets of numbers');
+			filter.issueOrPullRequestNumbers = issueOrPullRequestNumbers;
+		} else if (kind) {
+			if (filter.kind) throw invalid("names both ':pr' and ':issue' or one of them twice");
+			filter.kind = kind;
+		} else if (word === 'open' || word === 'closed' || word === 'all') {
+			if (filter.state) throw invalid('names two states');
+			filter.state = word;
+		} else if (word === 'unlabeled') {
+			filter.onlyUnlabeled = true;
+		} else if (part !== '*') {
+			return;
+		}
+	}
+	return filter;
+}
+
+export function parseTriageTargetSelection(rawEntry: string): TriageTargetSelection {
+	const entry = rawEntry.trim();
+	const withoutGitHubHost = entry.replace(gitHubHostPrefixPattern, '');
+	const single = (numberOnlyTriageTargetPattern.exec(withoutGitHubHost)
+		?? repositoryAndNumberTriageTargetPattern.exec(withoutGitHubHost))?.groups;
+	const singleNumber = Number(single?.number);
+	if (single && Number.isSafeInteger(singleNumber) && singleNumber >= 1) {
 		return {
-			owner: workflowRunOwner || await lookUpAuthenticatedGitHubUserLogin(),
-			repo: reference.repo,
-			issue_number,
+			entry,
+			owner: single.owner || undefined,
+			repo: single.repo || undefined,
+			issueOrPullRequestNumbers: [singleNumber],
+			onlyUnlabeled: false,
 		};
 	}
-	if (!workflowRunOwner || !workflowRunRepo) {
-		throw new Error(`Name the repository of #${issue_number}, for example 'owner/repo#${issue_number}'.`);
+	const selectionOnly = selectionOnlyTriageTargetPattern.exec(withoutGitHubHost)?.groups;
+	const selectionOnlyFilter = selectionOnly && parseTriageTargetSelectionFilter(entry, selectionOnly.selection);
+	if (selectionOnlyFilter) return { entry, ...selectionOnlyFilter };
+	const repositoryAndSelection = repositoryAndSelectionTriageTargetPattern.exec(withoutGitHubHost)?.groups;
+	const filter = repositoryAndSelection && parseTriageTargetSelectionFilter(entry, repositoryAndSelection.selection);
+	if (!repositoryAndSelection || !filter) {
+		throw new Error(
+			"Expected an issue or pull request reference such as 'owner/repo#123', 'repo@1..27', 'repo@open:unlabeled', '123' or a GitHub URL.",
+		);
 	}
-	return { owner: workflowRunOwner, repo: workflowRunRepo, issue_number };
+	return { entry, owner: repositoryAndSelection.owner || undefined, repo: repositoryAndSelection.repo, ...filter };
+}
+
+export function parseTriageTargetSelections(rawTargets: string[]): TriageTargetSelection[] {
+	const entries = rawTargets.flatMap((rawTarget) => rawTarget.split('\n')).filter((entry) => entry.trim());
+	return (entries.length ? entries : ['']).map(parseTriageTargetSelection);
+}
+
+export async function resolveRepositoryOfTriageTargetSelection(
+	selection: TriageTargetSelection,
+	repositoryOfGitHubActionsWorkflowRun: string | undefined,
+	lookUpAuthenticatedGitHubUserLogin: () => Promise<string>,
+): Promise<RepositoryOfTriageTarget> {
+	if (selection.owner && selection.repo) return { owner: selection.owner, repo: selection.repo };
+	const [workflowRunOwner, workflowRunRepo] = repositoryOfGitHubActionsWorkflowRun?.split('/') ?? [];
+	if (selection.repo) {
+		return { owner: workflowRunOwner || await lookUpAuthenticatedGitHubUserLogin(), repo: selection.repo };
+	}
+	if (!workflowRunOwner || !workflowRunRepo) {
+		throw new Error(`Name the repository of '${selection.entry}', for example 'owner/repo#123'.`);
+	}
+	return { owner: workflowRunOwner, repo: workflowRunRepo };
+}
+
+const nameOfTriageTarget = ({ owner, repo, issue_number }: Target) => `${owner}/${repo}#${issue_number}`;
+
+export class IssueOrPullRequestNotFoundError extends Error {}
+
+export async function readIssueOrPullRequestOfTriageTarget(gh: Octokit, target: Target) {
+	try {
+		return (await gh.rest.issues.get(target)).data;
+	} catch (error) {
+		if (propertyOfUnknownObject(error, 'status') !== 404) throw error;
+		throw new IssueOrPullRequestNotFoundError(`${nameOfTriageTarget(target)} was not found.`);
+	}
+}
+
+export function issueOrPullRequestMatchesTriageTargetSelection(
+	issueOrPullRequest: { state: string; pull_request?: unknown; labels: unknown[] },
+	selection: TriageTargetSelectionFilter,
+): boolean {
+	if (selection.kind && selection.kind !== (issueOrPullRequest.pull_request ? 'pull request' : 'issue')) return false;
+	if (selection.state && selection.state !== 'all' && selection.state !== issueOrPullRequest.state) return false;
+	return !selection.onlyUnlabeled || issueOrPullRequest.labels.length === 0;
+}
+
+export async function issueOrPullRequestNumbersOfTriageTargetSelection(
+	gh: Octokit,
+	repository: RepositoryOfTriageTarget,
+	selection: TriageTargetSelectionFilter,
+): Promise<number[]> {
+	const { issueOrPullRequestNumbers } = selection;
+	if (!issueOrPullRequestNumbers) {
+		const listed = await gh.paginate(gh.rest.issues.listForRepo, {
+			...repository,
+			state: selection.state ?? 'open',
+			sort: 'created',
+			direction: 'asc',
+			per_page: 100,
+		});
+		return listed
+			.filter((issueOrPullRequest) => issueOrPullRequestMatchesTriageTargetSelection(issueOrPullRequest, selection))
+			.map((issueOrPullRequest) => issueOrPullRequest.number);
+	}
+	if (!selection.kind && !selection.state && !selection.onlyUnlabeled) return issueOrPullRequestNumbers;
+	const matchingNumbers: number[] = [];
+	for (const issue_number of issueOrPullRequestNumbers) {
+		try {
+			const issueOrPullRequest = await readIssueOrPullRequestOfTriageTarget(gh, { ...repository, issue_number });
+			if (issueOrPullRequestMatchesTriageTargetSelection(issueOrPullRequest, selection)) {
+				matchingNumbers.push(issue_number);
+			}
+		} catch (error) {
+			if (!(error instanceof IssueOrPullRequestNotFoundError)) throw error;
+		}
+	}
+	return matchingNumbers;
+}
+
+export async function triageTargetsOfSelections(
+	gh: Octokit,
+	selections: TriageTargetSelection[],
+	repositoryOfGitHubActionsWorkflowRun: string | undefined,
+): Promise<Target[]> {
+	const targetsByName = new Map<string, Target>();
+	for (const selection of selections) {
+		const repository = await resolveRepositoryOfTriageTargetSelection(
+			selection,
+			repositoryOfGitHubActionsWorkflowRun,
+			() => lookUpAuthenticatedGitHubUserLogin(gh),
+		);
+		for (const issue_number of await issueOrPullRequestNumbersOfTriageTargetSelection(gh, repository, selection)) {
+			const target = { ...repository, issue_number };
+			targetsByName.set(lower(nameOfTriageTarget(target)), target);
+		}
+	}
+	return [...targetsByName.values()];
+}
+
+const largestCountOfTargetsTriagedAtTheSameTime = 8;
+
+export async function triageEveryTarget(
+	targets: Target[],
+	triageOneTarget: (target: Target) => Promise<void>,
+	out: Pick<Out, 'json'>,
+) {
+	if (!targets.length) out.json({ mode: 'skip', reason: 'no issue or pull request matched' });
+	const namesOfFailedTargets: string[] = [];
+	const targetsWaitingForTriage = targets.values();
+	const triageWaitingTargets = async () => {
+		for (const target of targetsWaitingForTriage) {
+			try {
+				await triageOneTarget(target);
+			} catch (error) {
+				if (targets.length === 1) throw error;
+				const name = nameOfTriageTarget(target);
+				if (error instanceof IssueOrPullRequestNotFoundError) {
+					out.json({ mode: 'skip', target: name, reason: 'not found' });
+					continue;
+				}
+				namesOfFailedTargets.push(name);
+				out.json({ mode: 'fail', target: name, error: error instanceof Error ? error.message : String(error) });
+			}
+		}
+	};
+	await Promise.all(
+		Array.from(
+			{ length: Math.min(largestCountOfTargetsTriagedAtTheSameTime, targets.length) },
+			triageWaitingTargets,
+		),
+	);
+	if (namesOfFailedTargets.length) throw new Error(`Triage failed for ${namesOfFailedTargets.join(', ')}.`);
 }
 
 export async function lookUpAuthenticatedGitHubUserLogin(gh: Octokit): Promise<string> {
@@ -98,7 +287,7 @@ export function triageTargetOfTriggeringGitHubActionsEvent(eventPayload: unknown
 
 const normalizeBotAccountName = (botAccountName: string) => lower(botAccountName.trim()).replace(/\[bot\]$/, '');
 
-type KindOfGitHubActionsEvent = 'issue' | 'pull request' | 'other event';
+type KindOfGitHubActionsEvent = KindOfIssueOrPullRequest | 'other event';
 type AllowedBotRule = {
 	entry: string;
 	allows: boolean;
@@ -151,11 +340,6 @@ function caseInsensitiveGlobPattern(glob: string): RegExp {
 	);
 }
 
-function kindOfGitHubActionsEventFromAllowedBotScope(scope: string): KindOfGitHubActionsEvent | undefined {
-	if (/^(?:prs?|pulls?|pull[-_ ]?requests?)$/i.test(scope)) return 'pull request';
-	if (/^issues?$/i.test(scope)) return 'issue';
-}
-
 function parseAllowedBotRule(entry: string): AllowedBotRule {
 	const invalid = (problem: string) => new Error(`The allowed-bots entry '${entry}' ${problem}.`);
 	if ((entry.match(/"/g)?.length ?? 0) % 2) throw invalid('has an unclosed double quote');
@@ -166,7 +350,7 @@ function parseAllowedBotRule(entry: string): AllowedBotRule {
 	const rule: AllowedBotRule = { entry, allows, botAccountNamePattern: caseInsensitiveGlobPattern(botAccountName) };
 	for (const qualifier of qualifiers) {
 		const quotedTitle = /^"(.*)"$/.exec(qualifier);
-		const kind = kindOfGitHubActionsEventFromAllowedBotScope(qualifier);
+		const kind = kindOfIssueOrPullRequestFromScopeWord(qualifier);
 		const activity = lower(qualifier).replace(/^comments$/, 'comment');
 		if (quotedTitle) {
 			if (rule.titlePattern) throw invalid('names two titles');
@@ -391,7 +575,7 @@ async function ensureFallback(gh: Octokit, owner: string, repo: string) {
 
 async function main(options: TriageOptions, out: TriageOutput) {
 	const { apply } = options;
-	const targetReference = parseLenientTriageTargetReference(options.target);
+	const selections = parseTriageTargetSelections(options.targets);
 	const apiKey = options.apiKey?.trim();
 	if (!apiKey) throw new Error('Set the typesafe-api-key input or the TYPESAFE_API_KEY environment variable.');
 	const allowed = labelAllowlist(options.labels);
@@ -401,14 +585,26 @@ async function main(options: TriageOptions, out: TriageOutput) {
 	gh.hook.before('request', (request) => {
 		request.headers['x-github-api-version'] = '2026-03-10';
 	});
-	const target = await resolveTriageTargetReference(
-		targetReference,
-		options.repositoryOfGitHubActionsWorkflowRun,
-		() => lookUpAuthenticatedGitHubUserLogin(gh),
-	);
-	const { owner, repo, issue_number } = target;
 	const ai = new TypeSafeClient({ apiKey, compression: false });
-	const getItem = async () => (await gh.rest.issues.get(target)).data;
+	await triageEveryTarget(
+		await triageTargetsOfSelections(gh, selections, options.repositoryOfGitHubActionsWorkflowRun),
+		(target) => triageOneTarget({ gh, ai, target, apply, allowed }, out),
+		out,
+	);
+}
+
+async function triageOneTarget(
+	{ gh, ai, target, apply, allowed }: {
+		gh: Octokit;
+		ai: TypeSafeClient;
+		target: Target;
+		apply: boolean;
+		allowed: Set<string> | undefined;
+	},
+	out: TriageOutput,
+) {
+	const { owner, repo, issue_number } = target;
+	const getItem = () => readIssueOrPullRequestOfTriageTarget(gh, target);
 	const [item, catalog] = await Promise.all([
 		getItem(),
 		gh.paginate(gh.rest.issues.listLabelsForRepo, { owner, repo, per_page: 100 }),
@@ -585,7 +781,7 @@ export async function runAction() {
 		return;
 	}
 	await main({
-		target: input('target') || triageTargetOfTriggeringGitHubActionsEvent(eventPayload),
+		targets: [input('target') || triageTargetOfTriggeringGitHubActionsEvent(eventPayload)],
 		apply: apply === 'true',
 		token: input('token') || Deno.env.get('GITHUB_TOKEN') || Deno.env.get('GH_TOKEN')
 			|| Deno.env.get('TRIAGE_CONTEXT_TOKEN') || '',
@@ -596,15 +792,20 @@ export async function runAction() {
 }
 
 const triage = command('triage')
-	.description('Classify a GitHub issue or pull request.')
-	.arg('target', arg.string().describe('GitHub issue or pull request URL, owner/repo#number or repo@number.'))
+	.description('Classify GitHub issues and pull requests.')
+	.arg(
+		'targets',
+		arg.string().variadic().describe(
+			'GitHub issue or pull request URL, owner/repo#number, repo@number, repo@1..27, repo@1,3,5-9 or repo@open. Qualifiers follow colons: pr, issue, open, closed, all, unlabeled.',
+		),
+	)
 	.flag('apply', flag.boolean().default(true).describe('Write the suggested changes to GitHub.'))
 	.action(async ({ args, flags, out }) => {
-		const { target } = args;
+		const { targets } = args;
 		const { apply } = flags;
 		try {
 			await main({
-				target,
+				targets,
 				apply,
 				apiKey: Deno.env.get('TYPESAFE_API_KEY'),
 				labels: Deno.env.get('TRIAGE_LABELS'),

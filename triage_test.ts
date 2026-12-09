@@ -4,21 +4,33 @@ import { Octokit } from 'npm:@octokit/rest@22.0.1';
 import {
 	botAccountNameThatTriggeredGitHubActionsEvent,
 	disallowedBotThatTriggeredGitHubActionsEvent,
+	issueOrPullRequestMatchesTriageTargetSelection,
+	IssueOrPullRequestNotFoundError,
 	issueOrPullRequestNumberFromGitHubActionsEventPayload,
+	issueOrPullRequestNumbersOfTriageTargetSelection,
 	kindOfGitHubActionsEventPayload,
 	lookUpAuthenticatedGitHubUserLogin,
 	parseAllowedBotRules,
-	parseLenientTriageTargetReference,
+	parseTriageTargetSelection,
+	parseTriageTargetSelections,
 	propertyOfUnknownObject,
 	readGitHubActionsEventPayload,
-	resolveTriageTargetReference,
+	readIssueOrPullRequestOfTriageTarget,
+	resolveRepositoryOfTriageTargetSelection,
 	runAction,
+	triageEveryTarget,
 	triageTargetOfTriggeringGitHubActionsEvent,
+	triageTargetsOfSelections,
 } from './triage.ts';
 
-const ownerRepoAndNumber = { owner: 'octo', repo: 'hello.world', issueOrPullRequestNumber: 25 };
-const repoAndNumber = { owner: undefined, repo: 'x', issueOrPullRequestNumber: 25 };
-const numberOnly = { owner: undefined, repo: undefined, issueOrPullRequestNumber: 25 };
+const ownerRepoAndNumber = {
+	owner: 'octo',
+	repo: 'hello.world',
+	issueOrPullRequestNumbers: [25],
+	onlyUnlabeled: false,
+};
+const repoAndNumber = { owner: undefined, repo: 'x', issueOrPullRequestNumbers: [25], onlyUnlabeled: false };
+const numberOnly = { owner: undefined, repo: undefined, issueOrPullRequestNumbers: [25], onlyUnlabeled: false };
 const failingLogin = () => Promise.reject(new Error('unexpected login lookup'));
 
 Deno.test('parses references that name owner, repository and number', () => {
@@ -42,45 +54,57 @@ Deno.test('parses references that name owner, repository and number', () => {
 			'git@github.com:octo/hello.world.git#25',
 			'ssh://git@github.com/octo/hello.world.git@25',
 		]
-	) assertEquals(parseLenientTriageTargetReference(input), ownerRepoAndNumber, input);
+	) assertEquals(parseTriageTargetSelection(input), { ...ownerRepoAndNumber, entry: input.trim() }, input);
 });
 
 Deno.test('parses references that name only a repository and number', () => {
 	for (const input of ['x@25', 'x#25', 'x!25', 'x 25', 'x/25', 'x/issues/25', 'x.git@25']) {
-		assertEquals(parseLenientTriageTargetReference(input), repoAndNumber, input);
+		assertEquals(parseTriageTargetSelection(input), { ...repoAndNumber, entry: input.trim() }, input);
 	}
 });
 
 Deno.test('parses references that name only a number', () => {
 	for (const input of ['25', '#25', '@25', '!25', ' 25 ']) {
-		assertEquals(parseLenientTriageTargetReference(input), numberOnly, input);
+		assertEquals(parseTriageTargetSelection(input), { ...numberOnly, entry: input.trim() }, input);
 	}
 });
 
 Deno.test('rejects references without a positive issue or pull request number', () => {
 	for (const input of ['', 'x', 'octo/x', 'x@v25', 'x@25abc', 'x@0', '0', 'a/b/c/25', 'x@99999999999999999999']) {
-		assertThrows(() => parseLenientTriageTargetReference(input), Error, 'Expected an issue or pull request', input);
+		assertThrows(() => parseTriageTargetSelection(input), Error, 'Expected an issue or pull request', input);
 	}
 });
 
 Deno.test('keeps an explicit owner and repository', async () => {
 	assertEquals(
-		await resolveTriageTargetReference(ownerRepoAndNumber, 'runner/workflow-repo', failingLogin),
-		{ owner: 'octo', repo: 'hello.world', issue_number: 25 },
+		await resolveRepositoryOfTriageTargetSelection(
+			{ ...ownerRepoAndNumber, entry: '25' },
+			'runner/workflow-repo',
+			failingLogin,
+		),
+		{ owner: 'octo', repo: 'hello.world' },
 	);
 });
 
 Deno.test('takes a missing owner from the workflow run repository', async () => {
 	assertEquals(
-		await resolveTriageTargetReference(repoAndNumber, 'runner/workflow-repo', failingLogin),
-		{ owner: 'runner', repo: 'x', issue_number: 25 },
+		await resolveRepositoryOfTriageTargetSelection(
+			{ ...repoAndNumber, entry: '25' },
+			'runner/workflow-repo',
+			failingLogin,
+		),
+		{ owner: 'runner', repo: 'x' },
 	);
 });
 
 Deno.test('takes a missing owner from the authenticated GitHub user outside a workflow run', async () => {
 	assertEquals(
-		await resolveTriageTargetReference(repoAndNumber, undefined, () => Promise.resolve('kaj')),
-		{ owner: 'kaj', repo: 'x', issue_number: 25 },
+		await resolveRepositoryOfTriageTargetSelection(
+			{ ...repoAndNumber, entry: 'x@25' },
+			undefined,
+			() => Promise.resolve('kaj'),
+		),
+		{ owner: 'kaj', repo: 'x' },
 	);
 });
 
@@ -100,16 +124,20 @@ Deno.test('looks up the login of the authenticated GitHub user', async () => {
 
 Deno.test('takes a missing repository from the workflow run repository', async () => {
 	assertEquals(
-		await resolveTriageTargetReference(numberOnly, 'runner/workflow-repo', failingLogin),
-		{ owner: 'runner', repo: 'workflow-repo', issue_number: 25 },
+		await resolveRepositoryOfTriageTargetSelection(
+			{ ...numberOnly, entry: '25' },
+			'runner/workflow-repo',
+			failingLogin,
+		),
+		{ owner: 'runner', repo: 'workflow-repo' },
 	);
 });
 
 Deno.test('rejects a bare number outside a workflow run', async () => {
 	await assertRejects(
-		() => resolveTriageTargetReference(numberOnly, undefined, failingLogin),
+		() => resolveRepositoryOfTriageTargetSelection({ ...numberOnly, entry: '1..27' }, undefined, failingLogin),
 		Error,
-		"Name the repository of #25, for example 'owner/repo#25'.",
+		"Name the repository of '1..27', for example 'owner/repo#123'.",
 	);
 });
 
@@ -394,4 +422,281 @@ Deno.test('the default allowed-bots input allows bots except comments and the De
 			await assertRejects(() => runAction(), Error, 'Set the typesafe-api-key input');
 		});
 	});
+});
+
+Deno.test('parses sets of numbers as ranges and lists', () => {
+	const oneToFive = [1, 2, 3, 4, 5];
+	for (const input of ['x@1..5', 'x@1...5', 'x@1-5', 'x#5..1', 'x 1,2,3-5', 'x/1..3,2..5', 'x:1,2,3,4,5,5']) {
+		assertEquals(parseTriageTargetSelection(input).issueOrPullRequestNumbers, oneToFive, input);
+		assertEquals(parseTriageTargetSelection(input).repo, 'x', input);
+	}
+	for (const input of ['1..5', '#1-5', ' 1,2,3,4,5 ']) {
+		assertEquals(parseTriageTargetSelection(input), {
+			entry: input.trim(),
+			issueOrPullRequestNumbers: oneToFive,
+			onlyUnlabeled: false,
+		}, input);
+	}
+	assertEquals(parseTriageTargetSelection('octo/hello.world@7,9').owner, 'octo');
+	assertEquals(parseTriageTargetSelection('my-repo@1-2').repo, 'my-repo');
+	assertThrows(() => parseTriageTargetSelection('x@1..1001'), Error, "The target 'x@1..1001' names more than 1000");
+	for (const input of ['x@0..5', 'x@1..', 'x@1,,2', 'x@1..5..9']) {
+		assertThrows(() => parseTriageTargetSelection(input), Error, 'Expected an issue or pull request', input);
+	}
+});
+
+Deno.test('parses repository listings and qualifiers', () => {
+	assertEquals(parseTriageTargetSelection('wazero@open'), {
+		entry: 'wazero@open',
+		owner: undefined,
+		repo: 'wazero',
+		state: 'open',
+		onlyUnlabeled: false,
+	});
+	assertEquals(parseTriageTargetSelection('octo/x@*:PRs:Closed:unlabeled'), {
+		entry: 'octo/x@*:PRs:Closed:unlabeled',
+		owner: 'octo',
+		repo: 'x',
+		kind: 'pull request',
+		state: 'closed',
+		onlyUnlabeled: true,
+	});
+	assertEquals(parseTriageTargetSelection('x:issue:all'), {
+		entry: 'x:issue:all',
+		owner: undefined,
+		repo: 'x',
+		kind: 'issue',
+		state: 'all',
+		onlyUnlabeled: false,
+	});
+	assertEquals(parseTriageTargetSelection('unlabeled:pr'), {
+		entry: 'unlabeled:pr',
+		kind: 'pull request',
+		onlyUnlabeled: true,
+	});
+	assertEquals(parseTriageTargetSelection('x@1..3:issue:open'), {
+		entry: 'x@1..3:issue:open',
+		owner: undefined,
+		repo: 'x',
+		issueOrPullRequestNumbers: [1, 2, 3],
+		kind: 'issue',
+		state: 'open',
+		onlyUnlabeled: false,
+	});
+	const rejects = (input: string, problem: string) =>
+		assertThrows(() => parseTriageTargetSelection(input), Error, problem, input);
+	rejects('x@1..3:5', 'names two sets of numbers');
+	rejects('x@pr:issue', "names both ':pr' and ':issue' or one of them twice");
+	rejects('x@open:closed', 'names two states');
+	rejects('x@open:stale', 'Expected an issue or pull request');
+	rejects('wazero', 'Expected an issue or pull request');
+});
+
+Deno.test('reads one target per line and per argument', () => {
+	assertEquals(
+		parseTriageTargetSelections(['x@1..2\n\n  y@open  ', 'z#3']).map((selection) => selection.entry),
+		['x@1..2', 'y@open', 'z#3'],
+	);
+	assertThrows(() => parseTriageTargetSelections([' \n ']), Error, 'Expected an issue or pull request');
+});
+
+Deno.test('matches issues and pull requests against the qualifiers of a target', () => {
+	const openLabeledIssue = { state: 'open', labels: ['bug'] };
+	const closedUnlabeledPullRequest = { state: 'closed', labels: [], pull_request: {} };
+	const everything = { onlyUnlabeled: false };
+	for (const item of [openLabeledIssue, closedUnlabeledPullRequest]) {
+		assertEquals(issueOrPullRequestMatchesTriageTargetSelection(item, everything), true);
+		assertEquals(issueOrPullRequestMatchesTriageTargetSelection(item, { ...everything, state: 'all' }), true);
+	}
+	const matches = (selection: Parameters<typeof issueOrPullRequestMatchesTriageTargetSelection>[1]) => [
+		issueOrPullRequestMatchesTriageTargetSelection(openLabeledIssue, selection),
+		issueOrPullRequestMatchesTriageTargetSelection(closedUnlabeledPullRequest, selection),
+	];
+	assertEquals(matches({ ...everything, kind: 'issue' }), [true, false]);
+	assertEquals(matches({ ...everything, kind: 'pull request' }), [false, true]);
+	assertEquals(matches({ ...everything, state: 'open' }), [true, false]);
+	assertEquals(matches({ ...everything, state: 'closed' }), [false, true]);
+	assertEquals(matches({ onlyUnlabeled: true }), [false, true]);
+});
+
+function gitHubClientAnsweringFrom(answer: (url: URL) => Response) {
+	const requestedUrls: string[] = [];
+	const gh = new Octokit({
+		request: {
+			fetch: (url: string) => {
+				requestedUrls.push(url);
+				return Promise.resolve(answer(new URL(url)));
+			},
+		},
+	});
+	return { gh, requestedUrls };
+}
+
+const issuesAndPullRequestsOfOctoX = [
+	{ number: 1, state: 'open', labels: [] },
+	{ number: 2, state: 'open', labels: [{ name: 'bug' }], pull_request: {} },
+	{ number: 3, state: 'closed', labels: [], pull_request: {} },
+];
+
+function answerForOctoX(url: URL): Response {
+	const number = /\/issues\/(\d+)$/.exec(url.pathname)?.[1];
+	if (!number) return Response.json(issuesAndPullRequestsOfOctoX);
+	const issueOrPullRequest = issuesAndPullRequestsOfOctoX.find((item) => item.number === Number(number));
+	return issueOrPullRequest
+		? Response.json(issueOrPullRequest)
+		: Response.json({ message: 'Not Found' }, { status: 404 });
+}
+
+Deno.test('lists a repository for a target without numbers', async () => {
+	const { gh, requestedUrls } = gitHubClientAnsweringFrom(answerForOctoX);
+	const repository = { owner: 'octo', repo: 'x' };
+	assertEquals(
+		await issueOrPullRequestNumbersOfTriageTargetSelection(gh, repository, { onlyUnlabeled: false }),
+		[1, 2, 3],
+	);
+	assertEquals(
+		await issueOrPullRequestNumbersOfTriageTargetSelection(gh, repository, {
+			kind: 'pull request',
+			state: 'all',
+			onlyUnlabeled: true,
+		}),
+		[3],
+	);
+	assertEquals(requestedUrls, [
+		'https://api.github.com/repos/octo/x/issues?state=open&sort=created&direction=asc&per_page=100',
+		'https://api.github.com/repos/octo/x/issues?state=all&sort=created&direction=asc&per_page=100',
+	]);
+});
+
+Deno.test('keeps named numbers without a request and filters them when qualifiers follow', async () => {
+	const { gh, requestedUrls } = gitHubClientAnsweringFrom(answerForOctoX);
+	const repository = { owner: 'octo', repo: 'x' };
+	assertEquals(
+		await issueOrPullRequestNumbersOfTriageTargetSelection(gh, repository, {
+			issueOrPullRequestNumbers: [1, 2, 9],
+			onlyUnlabeled: false,
+		}),
+		[1, 2, 9],
+	);
+	assertEquals(requestedUrls, []);
+	assertEquals(
+		await issueOrPullRequestNumbersOfTriageTargetSelection(gh, repository, {
+			issueOrPullRequestNumbers: [1, 2, 3, 9],
+			kind: 'pull request',
+			onlyUnlabeled: false,
+		}),
+		[2, 3],
+	);
+	assertEquals(requestedUrls.length, 4);
+});
+
+Deno.test('reports a missing issue or pull request and passes other failures through', async () => {
+	const { gh } = gitHubClientAnsweringFrom(answerForOctoX);
+	await assertRejects(
+		() => readIssueOrPullRequestOfTriageTarget(gh, { owner: 'octo', repo: 'x', issue_number: 9 }),
+		IssueOrPullRequestNotFoundError,
+		'octo/x#9 was not found.',
+	);
+	const failing = gitHubClientAnsweringFrom(() => Response.json({ message: 'Bad credentials' }, { status: 401 }));
+	const failure = await assertRejects(
+		() => readIssueOrPullRequestOfTriageTarget(failing.gh, { owner: 'octo', repo: 'x', issue_number: 1 }),
+		Error,
+		'Bad credentials',
+	);
+	assertEquals(failure instanceof IssueOrPullRequestNotFoundError, false);
+	await assertRejects(
+		() =>
+			issueOrPullRequestNumbersOfTriageTargetSelection(
+				failing.gh,
+				{ owner: 'octo', repo: 'x' },
+				{ issueOrPullRequestNumbers: [1], state: 'open', onlyUnlabeled: false },
+			),
+		Error,
+		'Bad credentials',
+	);
+});
+
+Deno.test('collects the targets of every selection once', async () => {
+	const { gh } = gitHubClientAnsweringFrom(answerForOctoX);
+	assertEquals(
+		await triageTargetsOfSelections(
+			gh,
+			parseTriageTargetSelections(['octo/x@all', 'Octo/X@1..2', '7']),
+			'runner/workflow-repo',
+		),
+		[
+			{ owner: 'Octo', repo: 'X', issue_number: 1 },
+			{ owner: 'Octo', repo: 'X', issue_number: 2 },
+			{ owner: 'octo', repo: 'x', issue_number: 3 },
+			{ owner: 'runner', repo: 'workflow-repo', issue_number: 7 },
+		],
+	);
+});
+
+function recordedOutput() {
+	const records: unknown[] = [];
+	return { records, out: { json: (record: unknown) => void records.push(record) } };
+}
+
+const targetsOfOctoX = (...numbers: number[]) =>
+	numbers.map((issue_number) => ({ owner: 'octo', repo: 'x', issue_number }));
+
+Deno.test('triages several targets at the same time, at most eight', async () => {
+	const { records, out } = recordedOutput();
+	const triagedNumbers: number[] = [];
+	let countOfRunningTriages = 0;
+	let largestCountOfRunningTriages = 0;
+	await triageEveryTarget(targetsOfOctoX(...Array.from({ length: 20 }, (_, index) => index + 1)), async (target) => {
+		largestCountOfRunningTriages = Math.max(largestCountOfRunningTriages, ++countOfRunningTriages);
+		await new Promise((resolve) => setTimeout(resolve, 1));
+		countOfRunningTriages--;
+		triagedNumbers.push(target.issue_number);
+	}, out);
+	assertEquals(largestCountOfRunningTriages, 8);
+	assertEquals(triagedNumbers.toSorted((smaller, larger) => smaller - larger).length, 20);
+	assertEquals(new Set(triagedNumbers).size, 20);
+	assertEquals(records, []);
+});
+
+Deno.test('continues past failed and missing targets and fails at the end', async () => {
+	const { records, out } = recordedOutput();
+	const triagedNumbers: number[] = [];
+	await assertRejects(
+		() =>
+			triageEveryTarget(targetsOfOctoX(1, 2, 3, 4), (target) => {
+				if (target.issue_number === 2) return Promise.reject(new Error('Item edited during triage. Run again.'));
+				if (target.issue_number === 3) return Promise.reject(new IssueOrPullRequestNotFoundError('gone'));
+				triagedNumbers.push(target.issue_number);
+				return Promise.resolve();
+			}, out),
+		Error,
+		'Triage failed for octo/x#2.',
+	);
+	assertEquals(triagedNumbers, [1, 4]);
+	assertEquals(records, [
+		{ mode: 'fail', target: 'octo/x#2', error: 'Item edited during triage. Run again.' },
+		{ mode: 'skip', target: 'octo/x#3', reason: 'not found' },
+	]);
+});
+
+Deno.test('skips missing targets of a batch without failing', async () => {
+	const { records, out } = recordedOutput();
+	await triageEveryTarget(
+		targetsOfOctoX(1, 2),
+		() => Promise.reject(new IssueOrPullRequestNotFoundError('gone')),
+		out,
+	);
+	assertEquals(records.length, 2);
+});
+
+Deno.test('passes the failure of a single target through and reports an empty selection', async () => {
+	const { records, out } = recordedOutput();
+	await assertRejects(
+		() => triageEveryTarget(targetsOfOctoX(1), () => Promise.reject(new Error('Item edited during triage.')), out),
+		Error,
+		'Item edited during triage.',
+	);
+	assertEquals(records, []);
+	await triageEveryTarget([], () => Promise.reject(new Error('unexpected triage')), out);
+	assertEquals(records, [{ mode: 'skip', reason: 'no issue or pull request matched' }]);
 });
