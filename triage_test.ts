@@ -1,4 +1,5 @@
 import { assertEquals, assertRejects, assertThrows } from 'jsr:@std/assert@1';
+import { parse as parseYaml } from 'jsr:@std/yaml@1';
 import { Octokit } from 'npm:@octokit/rest@22.0.1';
 import {
 	botAccountNameThatTriggeredGitHubActionsEvent,
@@ -8,6 +9,7 @@ import {
 	lookUpAuthenticatedGitHubUserLogin,
 	parseAllowedBotRules,
 	parseLenientTriageTargetReference,
+	propertyOfUnknownObject,
 	readGitHubActionsEventPayload,
 	resolveTriageTargetReference,
 	runAction,
@@ -351,6 +353,37 @@ Deno.test('the action proceeds for an allowed bot and for a human', async () => 
 	});
 	await withGitHubActionsEventPayload(humanEditedIssue, async () => {
 		await withTriageActionInputs({}, async () => {
+			await assertRejects(() => runAction(), Error, 'Set the typesafe-api-key input');
+		});
+	});
+});
+
+async function defaultAllowedBotsInputOfActionMetadata(): Promise<string> {
+	const actionMetadata = parseYaml(await Deno.readTextFile(new URL('./action.yml', import.meta.url)));
+	const defaultAllowedBots = propertyOfUnknownObject(
+		propertyOfUnknownObject(propertyOfUnknownObject(actionMetadata, 'inputs'), 'allowed-bots'),
+		'default',
+	);
+	if (typeof defaultAllowedBots !== 'string') throw new Error('action.yml has no default for allowed-bots.');
+	return defaultAllowedBots;
+}
+
+Deno.test('the default allowed-bots input allows bots except comments and the Dependency Dashboard', async () => {
+	const defaultAllowedBots = await defaultAllowedBotsInputOfActionMetadata();
+	assertEquals(skipDecision(dependabotOpenedPullRequest, defaultAllowedBots), undefined);
+	assertEquals(skipDecision(renovateSynchronizedPullRequest, defaultAllowedBots), undefined);
+	assertEquals(skipDecision(renovateEditedIssue, defaultAllowedBots), undefined);
+	assertEquals(skipDecision(renovateCommentedOnIssue, defaultAllowedBots)?.decidingAllowedBotsEntry, '!*:comment');
+	assertEquals(
+		skipDecision(renovateEditedDependencyDashboard, defaultAllowedBots)?.decidingAllowedBotsEntry,
+		'!renovate:issue:"Dependency Dashboard"',
+	);
+	const actionInputs = { 'allowed-bots': defaultAllowedBots };
+	await withGitHubActionsEventPayload(renovateEditedDependencyDashboard, async () => {
+		await withTriageActionInputs(actionInputs, () => runAction());
+	});
+	await withGitHubActionsEventPayload(dependabotOpenedPullRequest, async () => {
+		await withTriageActionInputs(actionInputs, async () => {
 			await assertRejects(() => runAction(), Error, 'Set the typesafe-api-key input');
 		});
 	});

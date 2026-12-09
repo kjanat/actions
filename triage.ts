@@ -69,7 +69,7 @@ export async function lookUpAuthenticatedGitHubUserLogin(gh: Octokit): Promise<s
 	return (await gh.rest.users.getAuthenticated()).data.login;
 }
 
-function propertyOfUnknownObject(value: unknown, name: string): unknown {
+export function propertyOfUnknownObject(value: unknown, name: string): unknown {
 	return typeof value === 'object' && value !== null && Object.hasOwn(value, name)
 		? Reflect.get(value, name)
 		: undefined;

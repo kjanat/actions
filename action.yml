@@ -11,7 +11,11 @@ inputs:
   labels:
     description: Optional JSON array of existing labels the classifier may consider.
   allowed-bots:
-    description: Rules for bot accounts whose activity may trigger triage, separated by commas or whitespace. Runs triggered by bots skip triage by default. An entry is a bot name or *, optionally followed by :pr or :issue, an activity such as :comment or :edited, and a "quoted title". A leading ! disallows. The last matching entry decides.
+    description: Rules for bot accounts whose activity may trigger triage, separated by commas or whitespace. An entry is a bot name or *, optionally followed by :pr or :issue, an activity such as :comment or :edited, and a "quoted title". A leading ! disallows. The last matching entry decides. A bot that matches no entry skips triage. The default allows every bot, skips bot comments and skips Renovate's activity on its Dependency Dashboard issue.
+    default: |
+      *
+      !*:comment
+      !renovate:issue:"Dependency Dashboard"
   apply:
     description: Write the suggested changes to GitHub. Set to false to preview them.
     default: "true"
