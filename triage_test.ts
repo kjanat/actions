@@ -6,11 +6,13 @@ import {
 	botAccountNameThatTriggeredGitHubActionsEvent,
 	disallowedBotThatTriggeredGitHubActionsEvent,
 	gitHubActionsEventOnlyChangedTaskListCheckboxes,
+	gitHubActionsLogGroup,
 	issueOrPullRequestMatchesTriageTargetSelection,
 	IssueOrPullRequestNotFoundError,
 	issueOrPullRequestNumberFromGitHubActionsEventPayload,
 	issueOrPullRequestNumbersOfTriageTargetSelection,
 	kindOfGitHubActionsEventPayload,
+	linesOfTriageScores,
 	lookUpAuthenticatedGitHubUserLogin,
 	parseAllowedBotRules,
 	parseTriageTargetSelection,
@@ -21,6 +23,7 @@ import {
 	reportLowTriageValueOfRepository,
 	resolveRepositoryOfTriageTargetSelection,
 	runAction,
+	scoresOfTriageAnswers,
 	triageAddsLittleValue,
 	triageEveryTarget,
 	triageEveryTargetThenReportLowTriageValue,
@@ -1054,4 +1057,52 @@ Deno.test('reports each repository once after the targets, also when a target fa
 	assertEquals(reportedRepositories, ['Octo/X', 'octo/x']);
 	await triageEveryTargetThenReportLowTriageValue(targetsOfOctoX(7), () => Promise.resolve(false), report, out);
 	assertEquals(reportedRepositories.length, 2);
+});
+
+Deno.test('lists the probability of every label and option with the cutoff and the pick', () => {
+	const scores = scoresOfTriageAnswers(
+		[{ name: 'ci' }, { name: 'dependencies' }, { name: 'bug' }],
+		[
+			{ key: 'issueType', subject: 'issue type', options: [{ name: 'Task' }, { name: 'Bug' }] },
+			{ key: 'field7', subject: 'field Priority', options: [{ name: 'Low' }, { name: 'High' }] },
+			{ key: 'field8', subject: 'field Effort', options: [{ name: 'Low' }] },
+			{ key: 'field9', subject: 'field Start date', options: [{ name: '2026-12-09' }] },
+		],
+		{
+			label0: { type: 'noul', noul: 0.8 },
+			label1: { type: 'noul', noul: 0.97 },
+			label2: { type: 'noul', noul: 0.12 },
+			issueType: { type: 'choice', choice: 'v0', confidence: 0.9, probabilities: { abstain: 0.05, v0: 0.9, v1: 0.05 } },
+			field7: { type: 'choice', choice: 'v1', confidence: 0.6, probabilities: { abstain: 0.3, v0: 0.1, v1: 0.6 } },
+			field8: { type: 'choice', choice: 'abstain', confidence: 0.95, probabilities: { abstain: 0.95 } },
+		},
+	);
+	assertEquals(linesOfTriageScores(scores), [
+		'labels: every label at or above 0.80 is assigned. Picked: ci, dependencies',
+		'  0.970 + dependencies',
+		'  0.800 + ci',
+		'  0.120   bug',
+		'issue type: the most probable option is picked at or above 0.80, unless it is abstain. Picked: Task',
+		'  0.900 + Task',
+		'  0.050   Bug',
+		'  0.050   abstain',
+		'field Priority: the most probable option is picked at or above 0.80, unless it is abstain. Picked: none',
+		'  0.600   High',
+		'  0.300   abstain',
+		'  0.100   Low',
+		'field Effort: the most probable option is picked at or above 0.80, unless it is abstain. Picked: none',
+		'  0.950   abstain',
+		'  NaN   Low',
+	]);
+	assertEquals(
+		linesOfTriageScores(scoresOfTriageAnswers([{ name: 'ci' }], [], {})),
+		['labels: every label at or above 0.80 is assigned. Picked: none', '  NaN   ci'],
+	);
+});
+
+Deno.test('folds lines into a GitHub Actions log group', () => {
+	assertEquals(
+		gitHubActionsLogGroup('Scores of octo/x#7', ['a', 'b']),
+		'::group::Scores of octo/x#7\na\nb\n::endgroup::\n',
+	);
 });

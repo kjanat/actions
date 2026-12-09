@@ -40,7 +40,9 @@ type TriageOptions = {
 	apiKey?: string;
 	labels?: string;
 	repositoryOfGitHubActionsWorkflowRun?: string;
+	writeScores?: WriterOfTriageScores;
 };
+type WriterOfTriageScores = (nameOfTriageTarget: string, linesOfScores: string[]) => void;
 type TriageOutput = Pick<Out, 'json' | 'warn'>;
 
 const gitHubHostPrefixPattern =
@@ -612,6 +614,66 @@ function picked(answer: ResultFor<Question> | undefined, options: Option[]) {
 	return index ? options[Number(index[1])]?.name : undefined;
 }
 
+type ScoresOfOneTriageQuestion = {
+	subject: string;
+	rule: string;
+	options: { name: string; probability: number }[];
+	picked: string[];
+};
+
+export function scoresOfTriageAnswers(
+	labels: Option[],
+	choices: { key: string; subject: string; options: Option[] }[],
+	answers: Record<string, ResultFor<Question> | undefined>,
+): ScoresOfOneTriageQuestion[] {
+	const sortableProbability = ({ probability }: { probability: number }) =>
+		Number.isNaN(probability) ? -1 : probability;
+	const byDescendingProbability = (first: { probability: number }, second: { probability: number }) =>
+		sortableProbability(second) - sortableProbability(first);
+	const scoresOfLabels = labels.map((label, index) => {
+		const answer = answers[`label${index}`];
+		return { name: label.name, probability: answer?.type === 'noul' ? answer.noul : Number.NaN };
+	});
+	const scores: ScoresOfOneTriageQuestion[] = [{
+		subject: 'labels',
+		rule: `every label at or above ${threshold.toFixed(2)} is assigned`,
+		options: scoresOfLabels.toSorted(byDescendingProbability),
+		picked: scoresOfLabels.filter((label) => label.probability >= threshold).map((label) => label.name),
+	}];
+	for (const { key, subject, options } of choices) {
+		const answer = answers[key];
+		if (answer?.type !== 'choice') continue;
+		const pickedOption = picked(answer, options);
+		scores.push({
+			subject,
+			rule: `the most probable option is picked at or above ${threshold.toFixed(2)}, unless it is abstain`,
+			options: [
+				...options.map((option, index) => ({
+					name: option.name,
+					probability: answer.probabilities[`v${index}`] ?? Number.NaN,
+				})),
+				{ name: 'abstain', probability: answer.probabilities.abstain ?? Number.NaN },
+			].toSorted(byDescendingProbability),
+			picked: pickedOption ? [pickedOption] : [],
+		});
+	}
+	return scores;
+}
+
+export function linesOfTriageScores(scores: ScoresOfOneTriageQuestion[]): string[] {
+	return scores.flatMap(({ subject, rule, options, picked }) => [
+		`${subject}: ${rule}. Picked: ${picked.join(', ') || 'none'}`,
+		...options.map((option) =>
+			`  ${option.probability.toFixed(3)} ${picked.includes(option.name) ? '+' : ' '} ${option.name}`
+		),
+	]);
+}
+
+// https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#grouping-log-lines: the runner folds the lines between ::group:: and ::endgroup::.
+export function gitHubActionsLogGroup(title: string, lines: string[]): string {
+	return [`::group::${title}`, ...lines, '::endgroup::', ''].join('\n');
+}
+
 async function ensureLabel(
 	gh: Octokit,
 	{ owner, repo }: RepositoryOfTriageTarget,
@@ -788,19 +850,20 @@ async function main(options: TriageOptions, out: TriageOutput) {
 	const ai = new TypeSafeClient({ apiKey, compression: false });
 	await triageEveryTargetThenReportLowTriageValue(
 		await triageTargetsOfSelections(gh, selections, options.repositoryOfGitHubActionsWorkflowRun),
-		(target) => triageOneTarget({ gh, ai, target, apply, allowed }, out),
+		(target) => triageOneTarget({ gh, ai, target, apply, allowed, writeScores: options.writeScores }, out),
 		(repository) => reportLowTriageValueOfRepository(gh, repository, apply, out),
 		out,
 	);
 }
 
 async function triageOneTarget(
-	{ gh, ai, target, apply, allowed }: {
+	{ gh, ai, target, apply, allowed, writeScores }: {
 		gh: Octokit;
 		ai: TypeSafeClient;
 		target: Target;
 		apply: boolean;
 		allowed: Set<string> | undefined;
+		writeScores: WriterOfTriageScores | undefined;
 	},
 	out: TriageOutput,
 ) {
@@ -875,6 +938,13 @@ async function triageOneTarget(
 			answers[key] = res.answers[key];
 		}
 	}
+	writeScores?.(
+		nameOfTriageTarget(target),
+		linesOfTriageScores(scoresOfTriageAnswers(labels, [
+			{ key: 'issueType', subject: 'issue type', options: types },
+			...[...fieldOptions].map(([id, { name, options }]) => ({ key: `field${id}`, subject: `field ${name}`, options })),
+		], answers)),
+	);
 	const matched = labels.filter((_, i) => {
 		const answer = answers[`label${i}`];
 		return answer?.type === 'noul' && answer.noul >= threshold;
@@ -983,6 +1053,8 @@ export async function runAction() {
 		apiKey: input('typesafe-api-key') || environmentVariable('TYPESAFE_API_KEY'),
 		labels: input('labels'),
 		repositoryOfGitHubActionsWorkflowRun: environmentVariable('GITHUB_REPOSITORY'),
+		writeScores: (nameOfTriageTarget, linesOfScores) =>
+			void writeSync(process.stdout.fd, gitHubActionsLogGroup(`Scores of ${nameOfTriageTarget}`, linesOfScores)),
 	}, out);
 }
 
@@ -995,9 +1067,13 @@ const triage = command('triage')
 		),
 	)
 	.flag('apply', flag.boolean().default(true).describe('Write the suggested changes to GitHub.'))
+	.flag(
+		'verbose',
+		flag.boolean().describe('Print the probability of every label and option, and the cutoff, to standard error.'),
+	)
 	.action(async ({ args, flags, out }) => {
 		const { targets } = args;
-		const { apply } = flags;
+		const { apply, verbose } = flags;
 		try {
 			await main({
 				targets,
@@ -1005,6 +1081,13 @@ const triage = command('triage')
 				apiKey: environmentVariable('TYPESAFE_API_KEY'),
 				labels: environmentVariable('TRIAGE_LABELS'),
 				repositoryOfGitHubActionsWorkflowRun: environmentVariable('GITHUB_REPOSITORY'),
+				writeScores: verbose
+					? (nameOfTriageTarget, linesOfScores) =>
+						void writeSync(
+							process.stderr.fd,
+							[`Scores of ${nameOfTriageTarget}`, ...linesOfScores, ''].join('\n'),
+						)
+					: undefined,
 			}, out);
 		} catch (error) {
 			throw new CLIError(error instanceof Error ? error.message : String(error), { code: 'TRIAGE_FAILED' });

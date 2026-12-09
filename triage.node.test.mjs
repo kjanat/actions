@@ -46,13 +46,17 @@ test('downloads a module and reports a failed download', () => {
 	);
 });
 
-function runWithNode(entryFile, commandLineArguments, { standardInput = '', environment = {} } = {}) {
+function runWithNode(
+	entryFile,
+	commandLineArguments,
+	{ standardInput = '', environment = {}, nodeArguments = [] } = {},
+) {
 	const inheritedEnvironment = Object.fromEntries(
 		Object.entries(process.env).filter(([name]) => name !== 'TYPESAFE_API_KEY' && !name.startsWith('INPUT_')),
 	);
 	return spawnSync(
 		process.execPath,
-		[fileURLToPath(new URL(entryFile, import.meta.url)), ...commandLineArguments],
+		[...nodeArguments, fileURLToPath(new URL(entryFile, import.meta.url)), ...commandLineArguments],
 		{ encoding: 'utf8', env: { ...inheritedEnvironment, ...environment }, input: standardInput },
 	);
 }
@@ -75,12 +79,13 @@ test('reads piped targets under Node and rejects an unknown one', () => {
 	assert.match(result.stderr, /Expected an issue or pull request reference/);
 });
 
-function runActionWithEventPayload(eventPayload, actionInputs) {
+function runActionWithEventPayload(eventPayload, actionInputs, nodeArguments = []) {
 	const directory = mkdtempSync(join(tmpdir(), 'triage-action-test-'));
 	try {
 		const eventPayloadPath = join(directory, 'event.json');
 		writeFileSync(eventPayloadPath, JSON.stringify(eventPayload));
 		return runWithNode('./triage.action.mjs', [], {
+			nodeArguments,
 			environment: {
 				GITHUB_EVENT_PATH: eventPayloadPath,
 				GITHUB_REPOSITORY: 'octo/x',
@@ -115,4 +120,53 @@ test('the action entry reports a failure and exits with an error', () => {
 	);
 	assert.equal(result.status, 1);
 	assert.equal(result.stderr, 'Set the typesafe-api-key input or the TYPESAFE_API_KEY environment variable.\n');
+});
+
+const nodeArgumentsThatStubTheNetwork = [
+	'--import',
+	fileURLToPath(new URL('./fetch-stub-for-triage-node-tests.mjs', import.meta.url)),
+];
+const scoresOfStubbedPullRequest = [
+	'labels: every label at or above 0.80 is assigned. Picked: ci',
+	'  0.910 + ci',
+	'  0.200   bug',
+];
+const previewOfStubbedPullRequest = {
+	mode: 'preview',
+	url: 'https://github.com/octo/x/pull/7',
+	addLabels: ['ci'],
+	removeLabels: [],
+	fields: {},
+};
+
+test('the verbose flag prints the score of every label and the cutoff to standard error', () => {
+	const result = runWithNode('./triage.node.mjs', ['--verbose', '--apply=false', 'octo/x#7'], {
+		nodeArguments: nodeArgumentsThatStubTheNetwork,
+		environment: { TYPESAFE_API_KEY: 'stub', GITHUB_ACTIONS: 'true', GITHUB_TOKEN: 'stub' },
+	});
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stderr, ['Scores of octo/x#7', ...scoresOfStubbedPullRequest, ''].join('\n'));
+	assert.deepEqual(JSON.parse(result.stdout), previewOfStubbedPullRequest);
+});
+
+test('the command prints no scores without the verbose flag', () => {
+	const result = runWithNode('./triage.node.mjs', ['--apply=false', 'octo/x#7'], {
+		nodeArguments: nodeArgumentsThatStubTheNetwork,
+		environment: { TYPESAFE_API_KEY: 'stub', GITHUB_ACTIONS: 'true', GITHUB_TOKEN: 'stub' },
+	});
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stderr, '');
+	assert.deepEqual(JSON.parse(result.stdout), previewOfStubbedPullRequest);
+});
+
+test('the action prints the scores of every target in a folded log group', () => {
+	const result = runActionWithEventPayload(
+		{ action: 'opened', issue: { number: 7 }, sender: { login: 'kaj', type: 'User' } },
+		{ target: 'octo/x#7', token: 'stub', 'typesafe-api-key': 'stub', apply: 'false' },
+		nodeArgumentsThatStubTheNetwork,
+	);
+	assert.equal(result.status, 0, result.stderr);
+	const [group, record] = result.stdout.split('::endgroup::\n');
+	assert.equal(group, ['::group::Scores of octo/x#7', ...scoresOfStubbedPullRequest, ''].join('\n'));
+	assert.deepEqual(JSON.parse(record), previewOfStubbedPullRequest);
 });

@@ -151,7 +151,7 @@ The check costs one label listing and one GraphQL request, and only in runs that
 
 ## Command line
 
-The script runs under Deno and under Node. Both read `TYPESAFE_API_KEY` from the environment and take the GitHub token from `gh auth token`. `--apply=false` previews the changes.
+The script runs under Deno and under Node. Both read `TYPESAFE_API_KEY` from the environment and take the GitHub token from `gh auth token`. `--apply=false` previews the changes. `--verbose` prints, for every item, the probability of each label and option, the 0.80 cutoff and the pick, to standard error. The action prints the same scores in a folded log group per item.
 
 Deno runs it straight from the branch:
 
