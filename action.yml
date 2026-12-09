@@ -11,7 +11,7 @@ inputs:
   labels:
     description: Optional JSON array of existing labels the classifier may consider.
   allowed-bots:
-    description: Bot accounts whose activity may trigger triage, separated by commas or whitespace, for example dependabot[bot]. Runs triggered by any other bot skip triage.
+    description: Bot accounts whose activity may trigger triage, separated by commas or whitespace. A :pr or :issue suffix limits an account to pull requests or issues, for example dependabot:pr. Runs triggered by any other bot skip triage.
   apply:
     description: Write the suggested changes to GitHub. Set to false to preview them.
     default: "true"

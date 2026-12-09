@@ -98,8 +98,41 @@ export function triageTargetOfTriggeringGitHubActionsEvent(eventPayload: unknown
 
 const normalizeBotAccountName = (botAccountName: string) => lower(botAccountName.trim()).replace(/\[bot\]$/, '');
 
-export function parseAllowedBotAccountNames(raw: string | undefined): Set<string> {
-	return new Set((raw ?? '').split(/[\s,]+/).map(normalizeBotAccountName).filter(Boolean));
+const everyKindOfGitHubActionsEvent = ['issue', 'pull request', 'other event'] as const;
+type KindOfGitHubActionsEvent = typeof everyKindOfGitHubActionsEvent[number];
+type AllowedBotAccounts = Map<string, Set<KindOfGitHubActionsEvent>>;
+
+function kindOfGitHubActionsEventFromAllowedBotScope(scope: string): KindOfGitHubActionsEvent | undefined {
+	if (/^(?:prs?|pulls?|pull[-_ ]?requests?)$/i.test(scope)) return 'pull request';
+	if (/^issues?$/i.test(scope)) return 'issue';
+}
+
+export function parseAllowedBotAccounts(raw: string | undefined): AllowedBotAccounts {
+	const allowedBotAccounts: AllowedBotAccounts = new Map();
+	for (const entry of (raw ?? '').split(/[\s,]+/).filter(Boolean)) {
+		const [name, scope, ...surplus] = entry.split(':');
+		const botAccountName = normalizeBotAccountName(name);
+		const allowedKinds = scope === undefined
+			? everyKindOfGitHubActionsEvent
+			: [kindOfGitHubActionsEventFromAllowedBotScope(scope)];
+		if (!botAccountName || surplus.length) {
+			throw new Error(`The allowed-bots entry '${entry}' must look like 'name', 'name:pr' or 'name:issue'.`);
+		}
+		const kindsAllowedSoFar = allowedBotAccounts.get(botAccountName) ?? new Set();
+		for (const kind of allowedKinds) {
+			if (!kind) throw new Error(`The allowed-bots entry '${entry}' must end in ':pr' or ':issue'.`);
+			kindsAllowedSoFar.add(kind);
+		}
+		allowedBotAccounts.set(botAccountName, kindsAllowedSoFar);
+	}
+	return allowedBotAccounts;
+}
+
+export function kindOfGitHubActionsEventPayload(eventPayload: unknown): KindOfGitHubActionsEvent {
+	if (propertyOfUnknownObject(eventPayload, 'pull_request') != null) return 'pull request';
+	const issue = propertyOfUnknownObject(eventPayload, 'issue');
+	if (issue == null) return 'other event';
+	return propertyOfUnknownObject(issue, 'pull_request') != null ? 'pull request' : 'issue';
 }
 
 export function botAccountNameThatTriggeredGitHubActionsEvent(eventPayload: unknown): string | undefined {
@@ -111,10 +144,12 @@ export function botAccountNameThatTriggeredGitHubActionsEvent(eventPayload: unkn
 
 export function disallowedBotAccountNameThatTriggeredGitHubActionsEvent(
 	eventPayload: unknown,
-	allowedBotAccountNames: Set<string>,
+	allowedBotAccounts: AllowedBotAccounts,
 ): string | undefined {
 	const botAccountName = botAccountNameThatTriggeredGitHubActionsEvent(eventPayload);
-	if (botAccountName && !allowedBotAccountNames.has(normalizeBotAccountName(botAccountName))) return botAccountName;
+	if (!botAccountName) return;
+	const allowedKinds = allowedBotAccounts.get(normalizeBotAccountName(botAccountName));
+	if (!allowedKinds?.has(kindOfGitHubActionsEventPayload(eventPayload))) return botAccountName;
 }
 
 async function githubToken() {
@@ -448,10 +483,14 @@ export async function runAction() {
 	const eventPayload = await readGitHubActionsEventPayload();
 	const disallowedBotAccountName = disallowedBotAccountNameThatTriggeredGitHubActionsEvent(
 		eventPayload,
-		parseAllowedBotAccountNames(input('allowed-bots')),
+		parseAllowedBotAccounts(input('allowed-bots')),
 	);
 	if (disallowedBotAccountName) {
-		out.json({ mode: 'skip', triggeredByBot: disallowedBotAccountName });
+		out.json({
+			mode: 'skip',
+			triggeredByBot: disallowedBotAccountName,
+			on: kindOfGitHubActionsEventPayload(eventPayload),
+		});
 		return;
 	}
 	await main({

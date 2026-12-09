@@ -4,8 +4,9 @@ import {
 	botAccountNameThatTriggeredGitHubActionsEvent,
 	disallowedBotAccountNameThatTriggeredGitHubActionsEvent,
 	issueOrPullRequestNumberFromGitHubActionsEventPayload,
+	kindOfGitHubActionsEventPayload,
 	lookUpAuthenticatedGitHubUserLogin,
-	parseAllowedBotAccountNames,
+	parseAllowedBotAccounts,
 	parseLenientTriageTargetReference,
 	readGitHubActionsEventPayload,
 	resolveTriageTargetReference,
@@ -160,13 +161,49 @@ const renovateEditedIssue = {
 };
 const humanEditedIssue = { action: 'edited', issue: { number: 631 }, sender: { login: 'kaj', type: 'User' } };
 
-Deno.test('parses allowed bot account names from commas, whitespace and newlines', () => {
-	assertEquals(parseAllowedBotAccountNames(undefined), new Set());
-	assertEquals(parseAllowedBotAccountNames(''), new Set());
+const renovateSynchronizedPullRequest = {
+	action: 'synchronize',
+	pull_request: { number: 7 },
+	sender: { login: 'renovate[bot]', type: 'Bot' },
+};
+const renovateCommentedOnPullRequest = {
+	action: 'created',
+	issue: { number: 7, pull_request: { url: 'https://api.github.com/repos/octo/x/pulls/7' } },
+	sender: { login: 'renovate[bot]', type: 'Bot' },
+};
+const renovateDispatchedWorkflow = { inputs: {}, sender: { login: 'renovate[bot]', type: 'Bot' } };
+
+Deno.test('parses allowed bot accounts with and without a pull request or issue scope', () => {
+	assertEquals(parseAllowedBotAccounts(undefined), new Map());
+	assertEquals(parseAllowedBotAccounts(''), new Map());
 	assertEquals(
-		parseAllowedBotAccountNames(' Renovate[bot], dependabot\ngithub-actions[BOT] '),
-		new Set(['renovate', 'dependabot', 'github-actions']),
+		parseAllowedBotAccounts(' Renovate[bot]:issue, dependabot:PR\ngithub-actions[BOT] mergify:pull_request '),
+		new Map([
+			['renovate', new Set(['issue'])],
+			['dependabot', new Set(['pull request'])],
+			['github-actions', new Set(['issue', 'pull request', 'other event'])],
+			['mergify', new Set(['pull request'])],
+		]),
 	);
+	assertEquals(
+		parseAllowedBotAccounts('renovate:pr renovate:issues'),
+		new Map([['renovate', new Set(['pull request', 'issue'])]]),
+	);
+});
+
+Deno.test('rejects allowed bot entries with an unknown scope, an empty name or surplus parts', () => {
+	assertThrows(() => parseAllowedBotAccounts('renovate:discussion'), Error, "must end in ':pr' or ':issue'");
+	assertThrows(() => parseAllowedBotAccounts('renovate:'), Error, "must end in ':pr' or ':issue'");
+	assertThrows(() => parseAllowedBotAccounts(':pr'), Error, "must look like 'name', 'name:pr' or 'name:issue'");
+	assertThrows(() => parseAllowedBotAccounts('a:pr:issue'), Error, "must look like 'name', 'name:pr' or 'name:issue'");
+});
+
+Deno.test('classifies event payloads as issue, pull request or other event', () => {
+	assertEquals(kindOfGitHubActionsEventPayload(renovateEditedIssue), 'issue');
+	assertEquals(kindOfGitHubActionsEventPayload(renovateSynchronizedPullRequest), 'pull request');
+	assertEquals(kindOfGitHubActionsEventPayload(renovateCommentedOnPullRequest), 'pull request');
+	assertEquals(kindOfGitHubActionsEventPayload(renovateDispatchedWorkflow), 'other event');
+	assertEquals(kindOfGitHubActionsEventPayload(null), 'other event');
 });
 
 Deno.test('names the bot account that triggered an event', () => {
@@ -177,13 +214,27 @@ Deno.test('names the bot account that triggered an event', () => {
 	}
 });
 
-Deno.test('disallows bots that the allowed bot account names omit', () => {
+Deno.test('disallows bots that the allowed bot accounts omit', () => {
 	const disallowed = disallowedBotAccountNameThatTriggeredGitHubActionsEvent;
-	assertEquals(disallowed(renovateEditedIssue, new Set()), 'renovate[bot]');
-	assertEquals(disallowed(renovateEditedIssue, parseAllowedBotAccountNames('dependabot')), 'renovate[bot]');
-	assertEquals(disallowed(renovateEditedIssue, parseAllowedBotAccountNames('Renovate')), undefined);
-	assertEquals(disallowed(renovateEditedIssue, parseAllowedBotAccountNames('renovate[bot]')), undefined);
-	assertEquals(disallowed(humanEditedIssue, new Set()), undefined);
+	assertEquals(disallowed(renovateEditedIssue, new Map()), 'renovate[bot]');
+	assertEquals(disallowed(renovateEditedIssue, parseAllowedBotAccounts('dependabot')), 'renovate[bot]');
+	assertEquals(disallowed(renovateEditedIssue, parseAllowedBotAccounts('Renovate')), undefined);
+	assertEquals(disallowed(renovateEditedIssue, parseAllowedBotAccounts('renovate[bot]')), undefined);
+	assertEquals(disallowed(humanEditedIssue, new Map()), undefined);
+});
+
+Deno.test('allows a scoped bot only on events of that scope', () => {
+	const disallowed = disallowedBotAccountNameThatTriggeredGitHubActionsEvent;
+	const onPullRequests = parseAllowedBotAccounts('renovate:pr');
+	const onIssues = parseAllowedBotAccounts('renovate:issue');
+	assertEquals(disallowed(renovateSynchronizedPullRequest, onPullRequests), undefined);
+	assertEquals(disallowed(renovateCommentedOnPullRequest, onPullRequests), undefined);
+	assertEquals(disallowed(renovateEditedIssue, onPullRequests), 'renovate[bot]');
+	assertEquals(disallowed(renovateDispatchedWorkflow, onPullRequests), 'renovate[bot]');
+	assertEquals(disallowed(renovateEditedIssue, onIssues), undefined);
+	assertEquals(disallowed(renovateSynchronizedPullRequest, onIssues), 'renovate[bot]');
+	assertEquals(disallowed(renovateCommentedOnPullRequest, onIssues), 'renovate[bot]');
+	assertEquals(disallowed(renovateDispatchedWorkflow, parseAllowedBotAccounts('renovate')), undefined);
 });
 
 async function withTriageActionInputs(actionInputs: Record<string, string>, run: () => Promise<void>) {
@@ -202,12 +253,13 @@ async function withTriageActionInputs(actionInputs: Record<string, string>, run:
 Deno.test('the action skips a run that a bot triggered before any credential check or request', async () => {
 	await withGitHubActionsEventPayload(renovateEditedIssue, async () => {
 		await withTriageActionInputs({}, () => runAction());
+		await withTriageActionInputs({ 'allowed-bots': 'renovate:pr' }, () => runAction());
 	});
 });
 
 Deno.test('the action proceeds for an allowed bot and for a human', async () => {
 	await withGitHubActionsEventPayload(renovateEditedIssue, async () => {
-		await withTriageActionInputs({ 'allowed-bots': 'renovate' }, async () => {
+		await withTriageActionInputs({ 'allowed-bots': 'renovate:issue' }, async () => {
 			await assertRejects(() => runAction(), Error, 'Set the typesafe-api-key input');
 		});
 	});
