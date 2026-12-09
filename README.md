@@ -48,7 +48,7 @@ jobs:
 | `token`            | `${{ env.GITHUB_TOKEN \|\| env.GH_TOKEN \|\| github.token }}` | A nonempty input takes precedence. Override when the target or its issue metadata requires a different token.                                 |
 | `target`           | Issue or PR that triggered the workflow                       | One or more issues and PRs, one target per line. See [Targets](#targets). Supply it explicitly for manual or scheduled runs.                  |
 | `labels`           | All existing labels are candidates                            | Provide a JSON array such as `["bug","documentation"]` to limit classification to topical labels. The `other` fallback is handled separately. |
-| `allowed-bots`     | Every bot, with [three exceptions](#bot-activity)             | Rules for bot accounts whose activity may trigger triage. See [Bot activity](#bot-activity).                                                  |
+| `allowed-bots`     | Every bot, with [exceptions](#bot-activity)                   | Rules for bot accounts whose activity may trigger triage. See [Bot activity](#bot-activity).                                                  |
 | `apply`            | `"true"`                                                      | Set to `"false"` to preview. Preview still calls TypeSafe.                                                                                    |
 
 ## Targets
@@ -109,11 +109,13 @@ with:
   allowed-bots: |
     *
     !*:comment
+    !*:pr:edited
+    !*:pr:synchronize
     !renovate:issue:"Dependency Dashboard"
     !beepboop-by-kjanat
 ```
 
-These rules allow every bot, skip bot comments, skip Renovate's activity on its Dependency Dashboard issue and skip `beepboop-by-kjanat`. Set `allowed-bots: "!*"` to skip every bot.
+These rules allow every bot, skip bot comments, skip bot edits of and pushes to pull requests, skip Renovate's activity on its Dependency Dashboard issue and skip `beepboop-by-kjanat`. Set `allowed-bots: "!*"` to skip every bot.
 
 ## TypeSafe credential
 

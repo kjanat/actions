@@ -399,7 +399,15 @@ async function defaultAllowedBotsInputOfActionMetadata(): Promise<string> {
 Deno.test('the default allowed-bots input allows bots except comments and the Dependency Dashboard', async () => {
 	const defaultAllowedBots = await defaultAllowedBotsInputOfActionMetadata();
 	assertEquals(skipDecision(dependabotOpenedPullRequest, defaultAllowedBots), undefined);
-	assertEquals(skipDecision(renovateSynchronizedPullRequest, defaultAllowedBots), undefined);
+	assertEquals(
+		skipDecision(renovateSynchronizedPullRequest, defaultAllowedBots)?.decidingAllowedBotsEntry,
+		'!*:pr:synchronize',
+	);
+	assertEquals(
+		skipDecision({ ...dependabotOpenedPullRequest, action: 'edited' }, defaultAllowedBots)?.decidingAllowedBotsEntry,
+		'!*:pr:edited',
+	);
+	assertEquals(skipDecision({ ...dependabotOpenedPullRequest, action: 'reopened' }, defaultAllowedBots), undefined);
 	assertEquals(skipDecision(renovateEditedIssue, defaultAllowedBots), undefined);
 	assertEquals(skipDecision(renovateCommentedOnIssue, defaultAllowedBots)?.decidingAllowedBotsEntry, '!*:comment');
 	assertEquals(
