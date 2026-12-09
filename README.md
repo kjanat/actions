@@ -142,10 +142,19 @@ Set `TYPESAFE_API_KEY` as a secret in the caller repository. Pass it through `ty
 
 Paste this prompt into a coding agent that has the `gh` CLI and a checkout of the repository to triage.
 
+<details>
+<summary>Prompt for a coding agent</summary>
+
 ````markdown
 Set up automatic issue and pull request triage in this repository with `kjanat/actions@triage`.
 
 Work through the steps in order. Run every `gh` command from the root of this repository and show me its output.
+
+GitHub serves its documentation as markdown at `https://docs.github.com/api/article/body?pathname=PATH`. Read these three pages with `curl --silent --location` before step 4:
+
+- `https://docs.github.com/api/article/body?pathname=/en/actions/reference/workflows-and-actions/events-that-trigger-workflows` lists the triggers and their activity types.
+- `https://docs.github.com/api/article/body?pathname=/en/actions/reference/security/securely-using-pull_request_target` describes the default policy for `pull_request_target`.
+- `https://docs.github.com/api/article/body?pathname=/en/rest/actions/policies` describes the policy endpoints and their body.
 
 1. **Workflow.** Create `.github/workflows/triage.yml` with exactly this content:
 
@@ -263,4 +272,4 @@ Work through the steps in order. Run every `gh` command from the root of this re
    Report a `startup_failure` conclusion together with the output of the policy list from step 4.
 ````
 
-[Securely using `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) describes the default policy. [REST API endpoints for GitHub Actions policies](https://docs.github.com/en/rest/actions/policies) describes the policy body.
+</details>
