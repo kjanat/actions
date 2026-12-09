@@ -353,16 +353,28 @@ Deno.test('rejects malformed allowed bot entries', () => {
 	rejects('renovate:"Dependency Dashboard', 'has an unclosed double quote');
 });
 
+const namesOfEnvironmentVariablesThatTheActionReads = [
+	'INPUT_TYPESAFE-API-KEY',
+	'INPUT_TOKEN',
+	'INPUT_TARGET',
+	'INPUT_LABELS',
+	'INPUT_ALLOWED-BOTS',
+	'INPUT_APPLY',
+	'TYPESAFE_API_KEY',
+];
+
 async function withTriageActionInputs(actionInputs: Record<string, string>, run: () => Promise<void>) {
-	const previous = { inputs: Deno.env.get('TRIAGE_INPUTS'), apiKey: Deno.env.get('TYPESAFE_API_KEY') };
-	Deno.env.set('TRIAGE_INPUTS', JSON.stringify(actionInputs));
-	Deno.env.delete('TYPESAFE_API_KEY');
+	const previousValues = namesOfEnvironmentVariablesThatTheActionReads.map((name) => Deno.env.get(name));
+	for (const name of namesOfEnvironmentVariablesThatTheActionReads) Deno.env.delete(name);
+	for (const [name, value] of Object.entries(actionInputs)) Deno.env.set(`INPUT_${name.toUpperCase()}`, value);
 	try {
 		await run();
 	} finally {
-		if (previous.inputs === undefined) Deno.env.delete('TRIAGE_INPUTS');
-		else Deno.env.set('TRIAGE_INPUTS', previous.inputs);
-		if (previous.apiKey !== undefined) Deno.env.set('TYPESAFE_API_KEY', previous.apiKey);
+		namesOfEnvironmentVariablesThatTheActionReads.forEach((name, index) => {
+			const previousValue = previousValues[index];
+			if (previousValue === undefined) Deno.env.delete(name);
+			else Deno.env.set(name, previousValue);
+		});
 	}
 }
 
@@ -370,6 +382,17 @@ Deno.test('the action skips a run that a bot triggered before any credential che
 	await withGitHubActionsEventPayload(renovateEditedIssue, async () => {
 		await withTriageActionInputs({}, () => runAction());
 		await withTriageActionInputs({ 'allowed-bots': 'renovate:pr' }, () => runAction());
+	});
+});
+
+Deno.test('the action rejects an apply input other than true or false', async () => {
+	await withGitHubActionsEventPayload(humanEditedIssue, async () => {
+		await withTriageActionInputs({ apply: 'yes' }, async () => {
+			await assertRejects(() => runAction(), Error, 'The apply input must be true or false.');
+		});
+		await withTriageActionInputs({ apply: ' false ', target: 'x@open:stale' }, async () => {
+			await assertRejects(() => runAction(), Error, 'Expected an issue or pull request');
+		});
 	});
 });
 

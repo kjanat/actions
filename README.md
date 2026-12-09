@@ -2,7 +2,7 @@
 
 `kjanat/actions@triage` classifies issues and pull requests with TypeSafe. It uses the target repository's label catalog and, for issues, can also suggest an issue type, priority, effort, start date, and target date when those fields are available. It prints the proposed changes as JSON and applies them by default. Set `apply: "false"` to preview them.
 
-The action sends excerpts of the title, body, and pull request file paths to TypeSafe. It runs its bundled script and needs no checkout step in the caller workflow.
+The action sends excerpts of the title, body, and pull request file paths to TypeSafe. It runs its bundled script on the runner's Node 24 and needs no checkout or setup step in the caller workflow.
 
 ## Caller workflow
 
@@ -42,14 +42,14 @@ jobs:
           target: ${{ inputs.number }}
 ```
 
-| Input              | Default                                                       | Purpose                                                                                                                                       |
-| ------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `typesafe-api-key` | `${{ env.TYPESAFE_API_KEY }}`                                 | Credential for the TypeSafe classifier. A nonempty input takes precedence.                                                                    |
-| `token`            | `${{ env.GITHUB_TOKEN \|\| env.GH_TOKEN \|\| github.token }}` | A nonempty input takes precedence. Override when the target or its issue metadata requires a different token.                                 |
-| `target`           | Issue or PR that triggered the workflow                       | One or more issues and PRs. See [Targets](#targets). Supply it explicitly for manual or scheduled runs.                                       |
-| `labels`           | All existing labels are candidates                            | Provide a JSON array such as `["bug","documentation"]` to limit classification to topical labels. The `other` fallback is handled separately. |
-| `allowed-bots`     | Every bot, with [exceptions](#bot-activity)                   | Rules for bot accounts whose activity may trigger triage. See [Bot activity](#bot-activity).                                                  |
-| `apply`            | `"true"`                                                      | Set to `"false"` to preview. Preview still calls TypeSafe.                                                                                    |
+| Input              | Default                                     | Purpose                                                                                                                                       |
+| ------------------ | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `typesafe-api-key` | `${{ env.TYPESAFE_API_KEY }}`               | Credential for the TypeSafe classifier. A nonempty input takes precedence.                                                                    |
+| `token`            | `${{ github.token }}`                       | Override when the target or its issue metadata requires a different token.                                                                    |
+| `target`           | Issue or PR that triggered the workflow     | One or more issues and PRs. See [Targets](#targets). Supply it explicitly for manual or scheduled runs.                                       |
+| `labels`           | All existing labels are candidates          | Provide a JSON array such as `["bug","documentation"]` to limit classification to topical labels. The `other` fallback is handled separately. |
+| `allowed-bots`     | Every bot, with [exceptions](#bot-activity) | Rules for bot accounts whose activity may trigger triage. See [Bot activity](#bot-activity).                                                  |
+| `apply`            | `"true"`                                    | Set to `"false"` to preview. Preview still calls TypeSafe.                                                                                    |
 
 ## Targets
 
@@ -146,14 +146,14 @@ deno run -A https://raw.githubusercontent.com/kjanat/actions/refs/heads/triage/t
 
 Deno caches the script after the first run. Add `--reload` to fetch the current version.
 
-Node runs it from a clone, through an entry file that maps the script's `esm.sh` imports to the installed packages. Node 22.18 or 24.2 and newer run TypeScript files directly.
+Node runs it from a clone, through an entry file that downloads the same `esm.sh` imports on each run. Node 22.18 or 24.2 and newer run TypeScript files directly.
 
 ```sh
 git clone --branch triage https://github.com/kjanat/actions
-cd actions
-npm install
-node triage.node.mjs wazero@1..27
+node actions/triage.node.mjs wazero@1..27
 ```
+
+Deno, Node and the action load one set of dependency URLs, the three `esm.sh` imports at the top of `triage.ts`.
 
 ## TypeSafe credential
 

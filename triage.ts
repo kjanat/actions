@@ -784,22 +784,9 @@ async function triageOneTarget(
 }
 
 export async function runAction() {
-	const raw = environmentVariable('TRIAGE_INPUTS');
-	let inputs: unknown;
-	try {
-		inputs = JSON.parse(raw ?? '');
-	} catch {
-		throw new Error('TRIAGE_INPUTS must contain a JSON object.');
-	}
-	if (typeof inputs !== 'object' || inputs === null || Array.isArray(inputs)) {
-		throw new Error('TRIAGE_INPUTS must contain a JSON object.');
-	}
-	const actionInputs = inputs;
-	const input = (name: string): string | undefined => {
-		const value = propertyOfUnknownObject(actionInputs, name);
-		if (value === undefined || typeof value === 'string') return value;
-		throw new Error(`The ${name} input must be a string.`);
-	};
+	// https://docs.github.com/en/actions/reference/workflows-and-actions/metadata-syntax#inputs: the runner passes each input as INPUT_<NAME>, upper case with spaces as underscores.
+	const input = (name: string): string | undefined =>
+		environmentVariable(`INPUT_${name.replace(/ /g, '_').toUpperCase()}`)?.trim() || undefined;
 
 	const apply = input('apply') ?? 'true';
 	if (apply !== 'true' && apply !== 'false') throw new Error('The apply input must be true or false.');
@@ -824,8 +811,7 @@ export async function runAction() {
 	await main({
 		targets: [input('target') || triageTargetOfTriggeringGitHubActionsEvent(eventPayload)],
 		apply: apply === 'true',
-		token: input('token') || environmentVariable('GITHUB_TOKEN') || environmentVariable('GH_TOKEN')
-			|| environmentVariable('TRIAGE_CONTEXT_TOKEN') || '',
+		token: input('token') || environmentVariable('GITHUB_TOKEN') || environmentVariable('GH_TOKEN') || '',
 		apiKey: input('typesafe-api-key') || environmentVariable('TYPESAFE_API_KEY'),
 		labels: input('labels'),
 		repositoryOfGitHubActionsWorkflowRun: environmentVariable('GITHUB_REPOSITORY'),
