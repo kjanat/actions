@@ -48,7 +48,7 @@ jobs:
 | `token`            | `${{ env.GITHUB_TOKEN \|\| env.GH_TOKEN \|\| github.token }}`  | A nonempty input takes precedence. Override when the target or its issue metadata requires a different token.                                                                                 |
 | `target`           | Issue or PR that triggered the workflow                        | Accepts a GitHub issue or PR URL, `owner/repo#123`, `repo@123` or `123`. The workflow's repository supplies a missing owner or repository. Supply it explicitly for manual or scheduled runs. |
 | `labels`           | All existing labels are candidates                             | Provide a JSON array such as `["bug","documentation"]` to limit classification to topical labels. The `other` fallback is handled separately.                                                 |
-| `allowed-bots`     | Every bot, except comments and Renovate's Dependency Dashboard | Rules for bot accounts whose activity may trigger triage. See [Bot activity](#bot-activity).                                                                                                  |
+| `allowed-bots`     | Every bot, with [three exceptions](#bot-activity)              | Rules for bot accounts whose activity may trigger triage. See [Bot activity](#bot-activity).                                                                                                  |
 | `apply`            | `"true"`                                                       | Set to `"false"` to preview. Preview still calls TypeSafe.                                                                                                                                    |
 
 ## Bot activity
@@ -74,9 +74,10 @@ with:
     *
     !*:comment
     !renovate:issue:"Dependency Dashboard"
+    !beepboop-by-kjanat
 ```
 
-These rules allow every bot, skip bot comments and skip Renovate's activity on its Dependency Dashboard issue. Set `allowed-bots: "!*"` to skip every bot.
+These rules allow every bot, skip bot comments, skip Renovate's activity on its Dependency Dashboard issue and skip `beepboop-by-kjanat`. Set `allowed-bots: "!*"` to skip every bot.
 
 ## TypeSafe credential
 

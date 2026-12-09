@@ -378,6 +378,13 @@ Deno.test('the default allowed-bots input allows bots except comments and the De
 		skipDecision(renovateEditedDependencyDashboard, defaultAllowedBots)?.decidingAllowedBotsEntry,
 		'!renovate:issue:"Dependency Dashboard"',
 	);
+	assertEquals(
+		skipDecision(
+			{ action: 'opened', pull_request: { number: 4 }, sender: { login: 'beepboop-by-kjanat[bot]', type: 'Bot' } },
+			defaultAllowedBots,
+		)?.decidingAllowedBotsEntry,
+		'!beepboop-by-kjanat',
+	);
 	const actionInputs = { 'allowed-bots': defaultAllowedBots };
 	await withGitHubActionsEventPayload(renovateEditedDependencyDashboard, async () => {
 		await withTriageActionInputs(actionInputs, () => runAction());
