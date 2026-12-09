@@ -1,14 +1,22 @@
 #!/usr/bin/env -S deno run --no-config --node-modules-dir=none --allow-env --allow-net=api.github.com,api.typesafe.ai --allow-run=gh
 // Local: ./triage.ts 'owner/repo#123' [--apply]
 // Both modes need TYPESAFE_API_KEY. The action supplies GITHUB_TOKEN.
-import { arg, cli, CLIError, command, createOutput, flag, type Out } from 'jsr:@kjanat/dreamcli@^5';
+import { Octokit } from 'https://esm.sh/@octokit/rest@22?bundle';
+import type { Question, ResultFor } from 'https://esm.sh/@typesafe-ai/sdk@0?bundle';
+import { choice, noul, TypeSafeClient } from 'https://esm.sh/@typesafe-ai/sdk@0?bundle';
+import {
+	arg,
+	cli,
+	CLIError,
+	command,
+	createOutput,
+	flag,
+	type Out,
+} from 'https://esm.sh/jsr/@kjanat/dreamcli@5?bundle';
 import { spawnSync } from 'node:child_process';
 import { writeSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import process from 'node:process';
-import { Octokit } from 'npm:@octokit/rest@22.0.1';
-import type { Question, ResultFor } from 'npm:@typesafe-ai/sdk@0.7.0';
-import { choice, noul, TypeSafeClient } from 'npm:@typesafe-ai/sdk@0.7.0';
 
 const threshold = 0.80;
 const fallback = 'other';

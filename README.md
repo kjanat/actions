@@ -146,7 +146,7 @@ deno run -A https://raw.githubusercontent.com/kjanat/actions/refs/heads/triage/t
 
 Deno caches the script after the first run. Add `--reload` to fetch the current version.
 
-Node runs it from a clone, through an entry file that maps the script's `npm:` and `jsr:` imports to the installed packages. Node 22.18 or 24.2 and newer run TypeScript files directly.
+Node runs it from a clone, through an entry file that maps the script's `esm.sh` imports to the installed packages. Node 22.18 or 24.2 and newer run TypeScript files directly.
 
 ```sh
 git clone --branch triage https://github.com/kjanat/actions

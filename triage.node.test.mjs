@@ -2,15 +2,18 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { nodePackageSpecifierOfDenoPackageSpecifier } from './triage.node.mjs';
+import { nodePackageSpecifierOfEsmShPackageUrl } from './triage.node.mjs';
 
-test('maps Deno package specifiers to package names that Node resolves', () => {
-	assert.equal(nodePackageSpecifierOfDenoPackageSpecifier('npm:@octokit/rest@22.0.1'), '@octokit/rest');
-	assert.equal(nodePackageSpecifierOfDenoPackageSpecifier('jsr:@kjanat/dreamcli@^5'), '@kjanat/dreamcli');
-	assert.equal(nodePackageSpecifierOfDenoPackageSpecifier('npm:chalk'), 'chalk');
-	assert.equal(nodePackageSpecifierOfDenoPackageSpecifier('npm:@scope/name@1.2.3/sub/path'), '@scope/name/sub/path');
-	assert.equal(nodePackageSpecifierOfDenoPackageSpecifier('node:fs'), 'node:fs');
-	assert.equal(nodePackageSpecifierOfDenoPackageSpecifier('./triage.ts'), './triage.ts');
+test('maps esm.sh package URLs to package names that Node resolves', () => {
+	const packageSpecifier = nodePackageSpecifierOfEsmShPackageUrl;
+	assert.equal(packageSpecifier('https://esm.sh/@octokit/rest@22?bundle'), '@octokit/rest');
+	assert.equal(packageSpecifier('https://esm.sh/jsr/@kjanat/dreamcli@5?bundle'), '@kjanat/dreamcli');
+	assert.equal(packageSpecifier('https://esm.sh/@typesafe-ai/sdk@0?bundle'), '@typesafe-ai/sdk');
+	assert.equal(packageSpecifier('https://esm.sh/chalk'), 'chalk');
+	assert.equal(packageSpecifier('https://esm.sh/@scope/name@1.2.3/sub/path?bundle'), '@scope/name/sub/path');
+	assert.equal(packageSpecifier('node:fs'), 'node:fs');
+	assert.equal(packageSpecifier('./triage.ts'), './triage.ts');
+	assert.equal(packageSpecifier('https://example.com/@octokit/rest'), 'https://example.com/@octokit/rest');
 });
 
 function runTriageWithNode(commandLineArguments, standardInput = '') {

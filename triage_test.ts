@@ -1,6 +1,6 @@
+import { Octokit } from 'https://esm.sh/@octokit/rest@22?bundle';
 import { assertEquals, assertRejects, assertThrows } from 'jsr:@std/assert@1';
 import { parse as parseYaml } from 'jsr:@std/yaml@1';
-import { Octokit } from 'npm:@octokit/rest@22.0.1';
 import {
 	botAccountNameThatTriggeredGitHubActionsEvent,
 	disallowedBotThatTriggeredGitHubActionsEvent,
