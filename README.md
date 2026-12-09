@@ -40,4 +40,4 @@ jobs:
 [fmt]: https://github.com/kjanat/actions/tree/fmt#readme
 [triage]: https://github.com/kjanat/actions/tree/triage#readme
 [`@kjanat/fmt`]: https://npm.im/@kjanat/fmt
-[Jev]: https://typesafe.ai/
+[Jev]: https://docs.typesafe.ai/introduction
