@@ -217,7 +217,7 @@ GitHub serves its documentation as markdown at `https://docs.github.com/api/arti
 
    Skip this step when the answer is `PRIVATE` or `INTERNAL`.
 
-   GitHub blocks the `pull_request_target` trigger in public repositories by default. A blocked run ends as "Startup failure" with the annotation "GitHub restricts `pull_request_target` on public repositories by default." An Actions policy with an event rule allows the trigger. List the policies:
+   GitHub blocks the `pull_request_target` trigger in public repositories by default. A blocked run ends as "Startup failure" with the annotation "GitHub restricts `pull_request_target` on public repositories by default." GitHub offers an allowlist of events as the only way to lift the block, so the policy below allows every event for the triage workflow. List the policies:
 
    ```sh
    gh api "repos/{owner}/{repo}/actions/policies" --header "X-GitHub-Api-Version: 2026-03-10"
@@ -237,12 +237,25 @@ GitHub serves its documentation as markdown at `https://docs.github.com/api/arti
      "rules": [
        {
          "type": "restrict_action_events",
-         "parameters": { "allowed_events": ["issues", "pull_request_target", "workflow_dispatch"] }
+         "parameters": {
+           "allowed_events": [
+             "branch_protection_rule", "check_run", "check_suite", "create", "delete",
+             "deployment", "deployment_status", "discussion", "discussion_comment", "fork",
+             "gollum", "image_version", "issue_comment", "issues", "label", "merge_group",
+             "milestone", "page_build", "project", "project_card", "project_column", "public",
+             "pull_request", "pull_request_review", "pull_request_review_comment",
+             "pull_request_target", "push", "registry_package", "release",
+             "repository_dispatch", "schedule", "status", "watch", "workflow_call",
+             "workflow_dispatch", "workflow_run"
+           ]
+         }
        }
      ]
    }
    JSON
    ```
+
+   Ask me whether the policy covers the triage workflow or every workflow in the repository. Leave out `conditions` for every workflow. Compare the event list with the `allowed_events` values in the policy reference and add the events that the reference lists and the body lacks.
 
    The triage action checks out and runs nothing from the pull request. It reads the title, the body and the changed file paths through the GitHub API. Tell me this before you create the policy, and wait for my approval.
 
