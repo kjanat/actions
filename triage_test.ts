@@ -30,7 +30,7 @@ const ownerRepoAndNumber = {
 	onlyUnlabeled: false,
 };
 const repoAndNumber = { owner: undefined, repo: 'x', issueOrPullRequestNumbers: [25], onlyUnlabeled: false };
-const numberOnly = { owner: undefined, repo: undefined, issueOrPullRequestNumbers: [25], onlyUnlabeled: false };
+const numberOnly = { issueOrPullRequestNumbers: [25], onlyUnlabeled: false };
 const failingLogin = () => Promise.reject(new Error('unexpected login lookup'));
 
 Deno.test('parses references that name owner, repository and number', () => {
@@ -629,7 +629,7 @@ Deno.test('collects the targets of every selection once', async () => {
 	assertEquals(
 		await triageTargetsOfSelections(
 			gh,
-			parseTriageTargetSelections(['octo/x@all', 'Octo/X@1..2', '7']),
+			parseTriageTargetSelections(['octo/x@all', 'Octo/X@1..2\n7']),
 			'runner/workflow-repo',
 		),
 		[
@@ -707,4 +707,44 @@ Deno.test('passes the failure of a single target through and reports an empty se
 	assertEquals(records, []);
 	await triageEveryTarget([], () => Promise.reject(new Error('unexpected triage')), out);
 	assertEquals(records, [{ mode: 'skip', reason: 'no issue or pull request matched' }]);
+});
+
+Deno.test('separates targets by spaces, commas, semicolons and newlines', () => {
+	const numbersOfEveryTarget = (...rawTargets: string[]) =>
+		parseTriageTargetSelections(rawTargets).map((selection) => selection.issueOrPullRequestNumbers);
+	for (const rawTarget of ['1, 2, 3', '1 2 3', '1;2;3', '1\n2\n3', ' 1 ,2 ;; 3, ', '#1 #2 #3', '1; 2\n3,']) {
+		assertEquals(numbersOfEveryTarget(rawTarget), [[1], [2], [3]], rawTarget);
+	}
+	assertEquals(numbersOfEveryTarget('1', '2', '3'), [[1], [2], [3]]);
+	assertEquals(numbersOfEveryTarget('1,2,3'), [[1, 2, 3]]);
+	assertEquals(numbersOfEveryTarget('1..3, 7'), [[1, 2, 3], [7]]);
+});
+
+Deno.test('keeps a repository and its number together when a space separates them', () => {
+	const repositoryAndNumbers = (...rawTargets: string[]) =>
+		parseTriageTargetSelections(rawTargets).map((
+			selection,
+		) => [selection.owner, selection.repo, selection.issueOrPullRequestNumbers, selection.kind]);
+	assertEquals(repositoryAndNumbers('x 25'), [[undefined, 'x', [25], undefined]]);
+	assertEquals(repositoryAndNumbers('octo/hello.world # 25'), [['octo', 'hello.world', [25], undefined]]);
+	assertEquals(repositoryAndNumbers('wazero', '1', '2'), [
+		[undefined, 'wazero', [1], undefined],
+		[undefined, 'wazero', [2], undefined],
+	]);
+	assertEquals(repositoryAndNumbers('octo/x@1, 3 y#4 5; 6\n7'), [
+		['octo', 'x', [1], undefined],
+		['octo', 'x', [3], undefined],
+		[undefined, 'y', [4], undefined],
+		[undefined, 'y', [5], undefined],
+		[undefined, undefined, [6], undefined],
+		[undefined, undefined, [7], undefined],
+	]);
+	assertEquals(repositoryAndNumbers('wazero open:pr'), [[undefined, 'wazero', undefined, 'pull request']]);
+	assertEquals(repositoryAndNumbers('pr 25, issue #26', 'wazero PRs 3'), [
+		[undefined, undefined, [25], 'pull request'],
+		[undefined, undefined, [26], 'issue'],
+		[undefined, 'wazero', [3], 'pull request'],
+	]);
+	assertThrows(() => parseTriageTargetSelections(['1 wazero']), Error, 'Expected an issue or pull request');
+	assertThrows(() => parseTriageTargetSelections(['x@open:closed 2']), Error, 'names two states');
 });

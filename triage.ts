@@ -38,7 +38,6 @@ type TriageOutput = Pick<Out, 'json' | 'warn'>;
 
 const gitHubHostPrefixPattern =
 	/^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/|(?:https?:\/\/)?api\.github\.com\/repos\/|(?:ssh:\/\/)?git@github\.com[:/])/i;
-const numberOnlyTriageTargetPattern = /^[#@!]?(?<number>\d+)$/;
 const repositoryAndNumberTriageTargetPattern =
 	/^(?:(?<owner>[\w.-]+)\/)?(?<repo>(?!(?:issues?|pulls?)\/)[\w.-]+?)(?:\.git)?(?:\/(?:issues?|pulls?)\/|\/|\s*[#@!:]\s*|\s+)(?<number>\d+)(?:[/?#].*)?$/i;
 const selectionOnlyTriageTargetPattern = /^[#@!]?(?<selection>\S+)$/;
@@ -95,11 +94,17 @@ function parseTriageTargetSelectionFilter(entry: string, selection: string): Tri
 	return filter;
 }
 
-export function parseTriageTargetSelection(rawEntry: string): TriageTargetSelection {
-	const entry = rawEntry.trim();
+const invalidTriageTargetError = () =>
+	new Error(
+		"Expected an issue or pull request reference such as 'owner/repo#123', 'repo@1..27', 'repo@open:unlabeled', '123' or a GitHub URL.",
+	);
+
+function triageTargetSelectionOfEntry(entry: string): TriageTargetSelection | undefined {
 	const withoutGitHubHost = entry.replace(gitHubHostPrefixPattern, '');
-	const single = (numberOnlyTriageTargetPattern.exec(withoutGitHubHost)
-		?? repositoryAndNumberTriageTargetPattern.exec(withoutGitHubHost))?.groups;
+	const selectionOnly = selectionOnlyTriageTargetPattern.exec(withoutGitHubHost)?.groups;
+	const selectionOnlyFilter = selectionOnly && parseTriageTargetSelectionFilter(entry, selectionOnly.selection);
+	if (selectionOnlyFilter) return { entry, ...selectionOnlyFilter };
+	const single = repositoryAndNumberTriageTargetPattern.exec(withoutGitHubHost)?.groups;
 	const singleNumber = Number(single?.number);
 	if (single && Number.isSafeInteger(singleNumber) && singleNumber >= 1) {
 		return {
@@ -110,22 +115,47 @@ export function parseTriageTargetSelection(rawEntry: string): TriageTargetSelect
 			onlyUnlabeled: false,
 		};
 	}
-	const selectionOnly = selectionOnlyTriageTargetPattern.exec(withoutGitHubHost)?.groups;
-	const selectionOnlyFilter = selectionOnly && parseTriageTargetSelectionFilter(entry, selectionOnly.selection);
-	if (selectionOnlyFilter) return { entry, ...selectionOnlyFilter };
 	const repositoryAndSelection = repositoryAndSelectionTriageTargetPattern.exec(withoutGitHubHost)?.groups;
 	const filter = repositoryAndSelection && parseTriageTargetSelectionFilter(entry, repositoryAndSelection.selection);
-	if (!repositoryAndSelection || !filter) {
-		throw new Error(
-			"Expected an issue or pull request reference such as 'owner/repo#123', 'repo@1..27', 'repo@open:unlabeled', '123' or a GitHub URL.",
-		);
-	}
+	if (!repositoryAndSelection || !filter) return;
 	return { entry, owner: repositoryAndSelection.owner || undefined, repo: repositoryAndSelection.repo, ...filter };
 }
 
+export function parseTriageTargetSelection(rawEntry: string): TriageTargetSelection {
+	const selection = triageTargetSelectionOfEntry(rawEntry.trim());
+	if (!selection) throw invalidTriageTargetError();
+	return selection;
+}
+
+const kindWordBeforeNumberPattern = /\b(prs?|pulls?|pull[-_]requests?|issues?)\s+#?(?=\d)/gi;
+
+function parseTriageTargetSelectionsOfLine(line: string): TriageTargetSelection[] {
+	const words = line.replace(kindWordBeforeNumberPattern, '$1:').split(/\s+/)
+		.map((word) => word.replace(/^,+|,+$/g, '')).filter(Boolean);
+	const selections: TriageTargetSelection[] = [];
+	for (let indexOfFirstWord = 0; indexOfFirstWord < words.length;) {
+		let selection: TriageTargetSelection | undefined;
+		let indexAfterLastWord = indexOfFirstWord;
+		while (!selection && indexAfterLastWord < words.length) {
+			indexAfterLastWord++;
+			selection = triageTargetSelectionOfEntry(words.slice(indexOfFirstWord, indexAfterLastWord).join(' '));
+		}
+		if (!selection) throw invalidTriageTargetError();
+		const previousSelection = selections.at(-1);
+		selections.push(
+			selection.repo || !previousSelection
+				? selection
+				: { ...selection, owner: previousSelection.owner, repo: previousSelection.repo },
+		);
+		indexOfFirstWord = indexAfterLastWord;
+	}
+	return selections;
+}
+
 export function parseTriageTargetSelections(rawTargets: string[]): TriageTargetSelection[] {
-	const entries = rawTargets.flatMap((rawTarget) => rawTarget.split('\n')).filter((entry) => entry.trim());
-	return (entries.length ? entries : ['']).map(parseTriageTargetSelection);
+	const selections = rawTargets.join(' ').split(/[\n;]+/).flatMap(parseTriageTargetSelectionsOfLine);
+	if (!selections.length) throw invalidTriageTargetError();
+	return selections;
 }
 
 export async function resolveRepositoryOfTriageTargetSelection(
@@ -795,8 +825,8 @@ const triage = command('triage')
 	.description('Classify GitHub issues and pull requests.')
 	.arg(
 		'targets',
-		arg.string().variadic().describe(
-			'GitHub issue or pull request URL, owner/repo#number, repo@number, repo@1..27, repo@1,3,5-9 or repo@open. Qualifiers follow colons: pr, issue, open, closed, all, unlabeled.',
+		arg.string().variadic().stdin().describe(
+			'GitHub issue or pull request URL, owner/repo#number, repo@number, repo@1..27, repo@1,3,5-9 or repo@open. Qualifiers follow colons: pr, issue, open, closed, all, unlabeled. Spaces, commas, semicolons and newlines separate targets. A target without a repository takes the repository of the target before it.',
 		),
 	)
 	.flag('apply', flag.boolean().default(true).describe('Write the suggested changes to GitHub.'))

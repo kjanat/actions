@@ -46,7 +46,7 @@ jobs:
 | ------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `typesafe-api-key` | `${{ env.TYPESAFE_API_KEY }}`                                 | Credential for the TypeSafe classifier. A nonempty input takes precedence.                                                                    |
 | `token`            | `${{ env.GITHUB_TOKEN \|\| env.GH_TOKEN \|\| github.token }}` | A nonempty input takes precedence. Override when the target or its issue metadata requires a different token.                                 |
-| `target`           | Issue or PR that triggered the workflow                       | One or more issues and PRs, one target per line. See [Targets](#targets). Supply it explicitly for manual or scheduled runs.                  |
+| `target`           | Issue or PR that triggered the workflow                       | One or more issues and PRs. See [Targets](#targets). Supply it explicitly for manual or scheduled runs.                                       |
 | `labels`           | All existing labels are candidates                            | Provide a JSON array such as `["bug","documentation"]` to limit classification to topical labels. The `other` fallback is handled separately. |
 | `allowed-bots`     | Every bot, with [exceptions](#bot-activity)                   | Rules for bot accounts whose activity may trigger triage. See [Bot activity](#bot-activity).                                                  |
 | `apply`            | `"true"`                                                      | Set to `"false"` to preview. Preview still calls TypeSafe.                                                                                    |
@@ -72,10 +72,27 @@ Qualifiers follow the numbers or stand alone, each after a colon, in any order:
 | `open`, `closed` or `all` | items in that state     |
 | `unlabeled`               | items without a label   |
 
+Spaces, commas, semicolons and newlines separate targets. On one line, a target without a repository takes the repository of the target before it. `pr 25` and `issue 25` read as `pr:25` and `issue:25`.
+
 ```sh
 triage wazero@1..27
+triage wazero 1 2 3
 triage wazero@unlabeled
 triage wazero@open:pr octo/hello@12,15 https://github.com/octo/hello/issues/3
+gh issue list --repo kjanat/wazero --json number --jq '.[].number' | triage wazero -
+```
+
+Each of these `target` inputs names the issues or PRs 1, 2 and 3 of the workflow's repository:
+
+```yaml
+target: 1, 2, 3
+target: 1 2 3
+target: 1,2,3
+target: 1;2;3
+target: |
+  1
+  2
+  3
 ```
 
 ```yaml
