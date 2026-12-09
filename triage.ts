@@ -2,6 +2,10 @@
 // Local: ./triage.ts 'owner/repo#123' [--apply]
 // Both modes need TYPESAFE_API_KEY. The action supplies GITHUB_TOKEN.
 import { arg, cli, CLIError, command, createOutput, flag, type Out } from 'jsr:@kjanat/dreamcli@^5';
+import { spawnSync } from 'node:child_process';
+import { writeSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import process from 'node:process';
 import { Octokit } from 'npm:@octokit/rest@22.0.1';
 import type { Question, ResultFor } from 'npm:@typesafe-ai/sdk@0.7.0';
 import { choice, noul, TypeSafeClient } from 'npm:@typesafe-ai/sdk@0.7.0';
@@ -9,6 +13,7 @@ import { choice, noul, TypeSafeClient } from 'npm:@typesafe-ai/sdk@0.7.0';
 const threshold = 0.80;
 const fallback = 'other';
 const lower = (s: string) => s.toLowerCase();
+const environmentVariable = (name: string) => process.env[name];
 type Option = { name: string; description?: string | null };
 type Target = { owner: string; repo: string; issue_number: number };
 type Field = { __typename: string; name: string; fullDatabaseId: string | number; options?: Option[] };
@@ -302,9 +307,9 @@ export function issueOrPullRequestNumberFromGitHubActionsEventPayload(eventPaylo
 }
 
 export async function readGitHubActionsEventPayload(): Promise<unknown> {
-	const eventPayloadPath = Deno.env.get('GITHUB_EVENT_PATH');
+	const eventPayloadPath = environmentVariable('GITHUB_EVENT_PATH');
 	if (!eventPayloadPath) throw new Error('GITHUB_EVENT_PATH is missing.');
-	return JSON.parse(await Deno.readTextFile(eventPayloadPath));
+	return JSON.parse(await readFile(eventPayloadPath, 'utf8'));
 }
 
 export function triageTargetOfTriggeringGitHubActionsEvent(eventPayload: unknown): string {
@@ -456,15 +461,14 @@ export function disallowedBotThatTriggeredGitHubActionsEvent(
 	if (!decidingRule?.allows) return { botAccountName, decidingAllowedBotsEntry: decidingRule?.entry };
 }
 
-async function githubToken() {
-	if (Deno.env.get('GITHUB_ACTIONS') === 'true') return Deno.env.get('GITHUB_TOKEN');
-	const result = await new Deno.Command('gh', {
-		args: ['auth', 'token', '--hostname', 'github.com'],
-		stdout: 'piped',
-		stderr: 'inherit',
-	}).output();
-	const token = new TextDecoder().decode(result.stdout).trim();
-	if (!result.success || !token) throw new Error('gh auth token failed for github.com.');
+function githubToken() {
+	if (environmentVariable('GITHUB_ACTIONS') === 'true') return environmentVariable('GITHUB_TOKEN');
+	const result = spawnSync('gh', ['auth', 'token', '--hostname', 'github.com'], {
+		encoding: 'utf8',
+		stdio: ['ignore', 'pipe', 'inherit'],
+	});
+	const token = result.stdout?.trim();
+	if (result.status !== 0 || !token) throw new Error('gh auth token failed for github.com.');
 	return token;
 }
 
@@ -609,7 +613,7 @@ async function main(options: TriageOptions, out: TriageOutput) {
 	const apiKey = options.apiKey?.trim();
 	if (!apiKey) throw new Error('Set the typesafe-api-key input or the TYPESAFE_API_KEY environment variable.');
 	const allowed = labelAllowlist(options.labels);
-	const token = options.token ?? await githubToken();
+	const token = options.token ?? githubToken();
 	if (!token) throw new Error("Set the token input or supply GITHUB_TOKEN or GH_TOKEN in the caller's environment.");
 	const gh = new Octokit({ auth: token });
 	gh.hook.before('request', (request) => {
@@ -772,7 +776,7 @@ async function triageOneTarget(
 }
 
 export async function runAction() {
-	const raw = Deno.env.get('TRIAGE_INPUTS');
+	const raw = environmentVariable('TRIAGE_INPUTS');
 	let inputs: unknown;
 	try {
 		inputs = JSON.parse(raw ?? '');
@@ -791,10 +795,9 @@ export async function runAction() {
 
 	const apply = input('apply') ?? 'true';
 	if (apply !== 'true' && apply !== 'false') throw new Error('The apply input must be true or false.');
-	const encoder = new TextEncoder();
 	const out = createOutput({
-		stdout: (text) => Deno.stdout.writeSync(encoder.encode(text)),
-		stderr: (text) => Deno.stderr.writeSync(encoder.encode(text)),
+		stdout: (text) => void writeSync(process.stdout.fd, text),
+		stderr: (text) => void writeSync(process.stderr.fd, text),
 	});
 	const eventPayload = await readGitHubActionsEventPayload();
 	const disallowedBot = disallowedBotThatTriggeredGitHubActionsEvent(
@@ -813,11 +816,11 @@ export async function runAction() {
 	await main({
 		targets: [input('target') || triageTargetOfTriggeringGitHubActionsEvent(eventPayload)],
 		apply: apply === 'true',
-		token: input('token') || Deno.env.get('GITHUB_TOKEN') || Deno.env.get('GH_TOKEN')
-			|| Deno.env.get('TRIAGE_CONTEXT_TOKEN') || '',
-		apiKey: input('typesafe-api-key') || Deno.env.get('TYPESAFE_API_KEY'),
+		token: input('token') || environmentVariable('GITHUB_TOKEN') || environmentVariable('GH_TOKEN')
+			|| environmentVariable('TRIAGE_CONTEXT_TOKEN') || '',
+		apiKey: input('typesafe-api-key') || environmentVariable('TYPESAFE_API_KEY'),
 		labels: input('labels'),
-		repositoryOfGitHubActionsWorkflowRun: Deno.env.get('GITHUB_REPOSITORY'),
+		repositoryOfGitHubActionsWorkflowRun: environmentVariable('GITHUB_REPOSITORY'),
 	}, out);
 }
 
@@ -837,9 +840,9 @@ const triage = command('triage')
 			await main({
 				targets,
 				apply,
-				apiKey: Deno.env.get('TYPESAFE_API_KEY'),
-				labels: Deno.env.get('TRIAGE_LABELS'),
-				repositoryOfGitHubActionsWorkflowRun: Deno.env.get('GITHUB_REPOSITORY'),
+				apiKey: environmentVariable('TYPESAFE_API_KEY'),
+				labels: environmentVariable('TRIAGE_LABELS'),
+				repositoryOfGitHubActionsWorkflowRun: environmentVariable('GITHUB_REPOSITORY'),
 			}, out);
 		} catch (error) {
 			throw new CLIError(error instanceof Error ? error.message : String(error), { code: 'TRIAGE_FAILED' });

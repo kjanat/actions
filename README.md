@@ -134,6 +134,27 @@ with:
 
 These rules allow every bot, skip bot comments, skip bot edits of and pushes to pull requests, skip Renovate's activity on its Dependency Dashboard issue and skip `beepboop-by-kjanat`. Set `allowed-bots: "!*"` to skip every bot.
 
+## Command line
+
+The script runs under Deno and under Node. Both read `TYPESAFE_API_KEY` from the environment and take the GitHub token from `gh auth token`. `--apply=false` previews the changes.
+
+Deno runs it straight from the branch:
+
+```sh
+deno run -A https://raw.githubusercontent.com/kjanat/actions/refs/heads/triage/triage.ts wazero@1..27
+```
+
+Deno caches the script after the first run. Add `--reload` to fetch the current version.
+
+Node runs it from a clone, through an entry file that maps the script's `npm:` and `jsr:` imports to the installed packages. Node 22.18 or 24.2 and newer run TypeScript files directly.
+
+```sh
+git clone --branch triage https://github.com/kjanat/actions
+cd actions
+npm install
+node triage.node.mjs wazero@1..27
+```
+
 ## TypeSafe credential
 
 Set `TYPESAFE_API_KEY` as a secret in the caller repository. Pass it through `typesafe-api-key` as above, or set `TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}` in the caller's `env`. If Beepboop already holds the key, use its repository-secret delivery for that repository. The Beepboop runtime credentials action requires an active release execution. See [Beepboop credential delivery](https://github.com/kjanat/beepboop/blob/master/docs/automation.md#credentials).

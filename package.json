@@ -1,0 +1,17 @@
+{
+	"name": "github-triage",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"test:node": "node --test triage.node.test.mjs",
+		"triage": "node triage.node.mjs"
+	},
+	"dependencies": {
+		"@kjanat/dreamcli": "^5",
+		"@octokit/rest": "22.0.1",
+		"@typesafe-ai/sdk": "0.7.0"
+	},
+	"engines": {
+		"node": "^22.18.0 || >=24.2.0"
+	}
+}
