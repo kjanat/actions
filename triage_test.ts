@@ -2,6 +2,7 @@ import { Octokit } from 'https://esm.sh/@octokit/rest@22?bundle';
 import { assertEquals, assertRejects, assertThrows } from 'jsr:@std/assert@1';
 import { parse as parseYaml } from 'jsr:@std/yaml@1';
 import {
+	bodyOfLowTriageValueReport,
 	botAccountNameThatTriggeredGitHubActionsEvent,
 	disallowedBotThatTriggeredGitHubActionsEvent,
 	gitHubActionsEventOnlyChangedTaskListCheckboxes,
@@ -17,9 +18,12 @@ import {
 	propertyOfUnknownObject,
 	readGitHubActionsEventPayload,
 	readIssueOrPullRequestOfTriageTarget,
+	reportLowTriageValueOfRepository,
 	resolveRepositoryOfTriageTargetSelection,
 	runAction,
+	triageAddsLittleValue,
 	triageEveryTarget,
+	triageEveryTargetThenReportLowTriageValue,
 	triageTargetOfTriggeringGitHubActionsEvent,
 	triageTargetsOfSelections,
 } from './triage.ts';
@@ -551,17 +555,26 @@ Deno.test('matches issues and pull requests against the qualifiers of a target',
 	assertEquals(matches({ onlyUnlabeled: true }), [false, true]);
 });
 
-function gitHubClientAnsweringFrom(answer: (url: URL) => Response) {
+type RequestToGitHub = { method: string; url: string; body: unknown };
+
+function gitHubClientAnsweringFrom(answer: (url: URL, request: RequestToGitHub) => Response) {
 	const requestedUrls: string[] = [];
+	const requests: RequestToGitHub[] = [];
 	const gh = new Octokit({
 		request: {
-			fetch: (url: string) => {
+			fetch: (url: string, options: { method?: string; body?: string }) => {
+				const request = {
+					method: options.method ?? 'GET',
+					url,
+					body: options.body === undefined ? undefined : JSON.parse(options.body),
+				};
 				requestedUrls.push(url);
-				return Promise.resolve(answer(new URL(url)));
+				requests.push(request);
+				return Promise.resolve(answer(new URL(url), request));
 			},
 		},
 	});
-	return { gh, requestedUrls };
+	return { gh, requestedUrls, requests };
 }
 
 const issuesAndPullRequestsOfOctoX = [
@@ -854,4 +867,191 @@ Deno.test('the action skips an edit that only ticks a task list checkbox', async
 			await assertRejects(() => runAction(), Error, 'Set the typesafe-api-key input');
 		});
 	});
+});
+
+const bugLabel = { name: 'bug', description: "Something isn't working" };
+const lowTriageValueEvidence = {
+	countOfItems: 31,
+	countOfItemsWithTheFallbackLabel: 24,
+	topicalLabels: [bugLabel, { name: 'a|b', description: null }],
+	recentItemsWithTheFallbackLabel: [{ number: 31, title: 'chore(deps): update go' }, { number: 30, title: 'Triage' }],
+};
+
+Deno.test('sees little triage value in a mostly fallback repository and in an empty catalog', () => {
+	const valueWith = (countOfItemsWithTheFallbackLabel: number, countOfItems: number, topicalLabels = [bugLabel]) =>
+		triageAddsLittleValue({ ...lowTriageValueEvidence, countOfItems, countOfItemsWithTheFallbackLabel, topicalLabels });
+	assertEquals(valueWith(24, 31), true);
+	assertEquals(valueWith(10, 20), true);
+	assertEquals(valueWith(9, 9), false);
+	assertEquals(valueWith(10, 21), false);
+	assertEquals(valueWith(0, 100), false);
+	assertEquals(valueWith(1, 1, []), true);
+});
+
+Deno.test('writes the low triage value report', () => {
+	assertEquals(
+		bodyOfLowTriageValueReport(lowTriageValueEvidence),
+		[
+			'The triage action gave the fallback label `other` to 24 of 31 issues and pull requests in this repository. The classifier assigns a label when it is at least 80% sure that the label fits. `other` marks an item where every label stayed below that level.',
+			'',
+			'## Labels the classifier chooses from',
+			'',
+			'| Label | Description |',
+			'| --- | --- |',
+			"| `bug` | Something isn't working |",
+			'| `a\\|b` |  |',
+			'',
+			'## Recent items with `other`',
+			'',
+			'- #31 chore(deps): update go',
+			'- #30 Triage',
+			'',
+			'## What raises the value',
+			'',
+			'- Add labels for the kinds of work in the list above.',
+			'- Give every label a description. The classifier reads the name and the description of a label.',
+			'- Run the triage workflow with the target `all` to relabel the existing items.',
+			'',
+			'The action opens this report once per repository. Close it to dismiss it.',
+		].join('\n'),
+	);
+	assertEquals(
+		bodyOfLowTriageValueReport({ ...lowTriageValueEvidence, topicalLabels: [] }).split('\n')[4],
+		'The repository has zero labels for the classifier to choose from.',
+	);
+});
+
+function gitHubClientOfRepositoryWithFallbackCounts(
+	counts: { withFallback: number; reports: number; createdLabelExists?: boolean },
+) {
+	return gitHubClientAnsweringFrom((url, request) => {
+		if (url.pathname === '/graphql') {
+			return Response.json({
+				data: {
+					repository: {
+						issues: { totalCount: 4 },
+						pullRequests: { totalCount: 27 },
+						issuesWithFallback: { totalCount: 1, nodes: [{ number: 18, title: 'Dependency Dashboard' }] },
+						pullRequestsWithFallback: {
+							totalCount: counts.withFallback - 1,
+							nodes: [{ number: 31, title: 'chore(deps): update go' }, null],
+						},
+						reports: { totalCount: counts.reports },
+					},
+				},
+			});
+		}
+		if (request.method === 'POST' && url.pathname === '/repos/octo/x/labels') {
+			return counts.createdLabelExists
+				? Response.json({ message: 'Validation Failed' }, { status: 422 })
+				: Response.json({ name: 'triage-report' }, { status: 201 });
+		}
+		if (request.method === 'POST' && url.pathname === '/repos/octo/x/issues') {
+			return Response.json({ html_url: 'https://github.com/octo/x/issues/32' }, { status: 201 });
+		}
+		if (url.pathname === '/repos/octo/x/labels/triage-report') return Response.json({ name: 'triage-report' });
+		return Response.json([
+			{ name: 'bug', description: "Something isn't working" },
+			{ name: 'Other' },
+			{ name: 'triage-report' },
+		]);
+	});
+}
+
+Deno.test('opens one labelled report in a repository with little triage value', async () => {
+	const { gh, requests } = gitHubClientOfRepositoryWithFallbackCounts({ withFallback: 24, reports: 0 });
+	const { records, out } = recordedOutput();
+	await reportLowTriageValueOfRepository(gh, { owner: 'octo', repo: 'x' }, true, out);
+	assertEquals(records, [{
+		mode: 'report',
+		repository: 'octo/x',
+		report: 'Triage adds little value in this repository',
+		url: 'https://github.com/octo/x/issues/32',
+	}]);
+	assertEquals(requests.map((request) => `${request.method} ${new URL(request.url).pathname}`), [
+		'GET /repos/octo/x/labels',
+		'POST /graphql',
+		'POST /repos/octo/x/labels',
+		'POST /repos/octo/x/issues',
+	]);
+	assertEquals(propertyOfUnknownObject(propertyOfUnknownObject(requests[1].body, 'variables'), 'fallback'), 'Other');
+	const createdIssue = requests[3].body;
+	assertEquals(propertyOfUnknownObject(createdIssue, 'title'), 'Triage adds little value in this repository');
+	assertEquals(propertyOfUnknownObject(createdIssue, 'labels'), ['triage-report']);
+	const body = propertyOfUnknownObject(createdIssue, 'body');
+	assertEquals(typeof body === 'string' && body.includes('to 24 of 31 issues and pull requests'), true);
+	assertEquals(
+		typeof body === 'string' && body.includes('- #31 chore(deps): update go\n- #18 Dependency Dashboard'),
+		true,
+	);
+	assertEquals(typeof body === 'string' && body.includes('triage-report'), false);
+});
+
+Deno.test('uses the report label that another run created', async () => {
+	const { gh, requests } = gitHubClientOfRepositoryWithFallbackCounts({
+		withFallback: 24,
+		reports: 0,
+		createdLabelExists: true,
+	});
+	await reportLowTriageValueOfRepository(gh, { owner: 'octo', repo: 'x' }, true, recordedOutput().out);
+	assertEquals(requests.map((request) => `${request.method} ${new URL(request.url).pathname}`).slice(2), [
+		'POST /repos/octo/x/labels',
+		'GET /repos/octo/x/labels/triage-report',
+		'POST /repos/octo/x/issues',
+	]);
+});
+
+Deno.test('writes nothing for an existing report, for enough triage value and in a preview', async () => {
+	const repository = { owner: 'octo', repo: 'x' };
+	for (const counts of [{ withFallback: 24, reports: 1 }, { withFallback: 9, reports: 0 }]) {
+		const { gh, requests } = gitHubClientOfRepositoryWithFallbackCounts(counts);
+		const { records, out } = recordedOutput();
+		await reportLowTriageValueOfRepository(gh, repository, true, out);
+		assertEquals(records, []);
+		assertEquals(requests.length, 2);
+	}
+	const { gh, requests } = gitHubClientOfRepositoryWithFallbackCounts({ withFallback: 24, reports: 0 });
+	const { records, out } = recordedOutput();
+	await reportLowTriageValueOfRepository(gh, repository, false, out);
+	assertEquals(records, [{
+		mode: 'preview',
+		repository: 'octo/x',
+		report: 'Triage adds little value in this repository',
+	}]);
+	assertEquals(requests.length, 2);
+});
+
+Deno.test('reports each repository once after the targets, also when a target failed', async () => {
+	const { out } = recordedOutput();
+	const reportedRepositories: string[] = [];
+	const report = (repository: { owner: string; repo: string }) => {
+		reportedRepositories.push(`${repository.owner}/${repository.repo}`);
+		return Promise.resolve();
+	};
+	const targets = [
+		...targetsOfOctoX(1, 2, 3),
+		{ owner: 'Octo', repo: 'X', issue_number: 4 },
+		{ owner: 'octo', repo: 'y', issue_number: 1 },
+	];
+	await triageEveryTargetThenReportLowTriageValue(
+		targets,
+		(target) => Promise.resolve(target.repo !== 'y' && target.issue_number !== 2),
+		report,
+		out,
+	);
+	assertEquals(reportedRepositories, ['Octo/X']);
+	await assertRejects(
+		() =>
+			triageEveryTargetThenReportLowTriageValue(
+				targetsOfOctoX(5, 6),
+				(target) => target.issue_number === 5 ? Promise.resolve(true) : Promise.reject(new Error('edited')),
+				report,
+				out,
+			),
+		Error,
+		'Triage failed for octo/x#6.',
+	);
+	assertEquals(reportedRepositories, ['Octo/X', 'octo/x']);
+	await triageEveryTargetThenReportLowTriageValue(targetsOfOctoX(7), () => Promise.resolve(false), report, out);
+	assertEquals(reportedRepositories.length, 2);
 });

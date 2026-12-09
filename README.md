@@ -138,6 +138,17 @@ These rules allow every bot, skip bot comments, skip bot edits of and pushes to 
 
 The action skips an `edited` event that only ticks or clears task list checkboxes in the body of the issue or PR. It prints `{"mode":"skip","reason":"only task list checkboxes changed"}` and sends no request to GitHub or TypeSafe. A tick on Renovate's Dependency Dashboard is such an edit.
 
+## Low triage value
+
+`other` is the fallback label for an item where every label stayed below the classifier's 80% level. After a run that fell back to `other`, the action counts the items with that label. It opens one issue titled "Triage adds little value in this repository" when either of these holds:
+
+- The repository has zero labels besides `other`.
+- At least 10 items carry `other`, and they make up at least half of all issues and PRs.
+
+The issue lists the labels with their descriptions and the most recent items with `other`. It carries the label `triage-report`, which the action creates and which the classifier skips. The action opens the report once per repository, so a closed report stays dismissed. With `apply: "false"` the action prints the report title and opens nothing.
+
+The check costs one label listing and one GraphQL request, and only in runs that fell back to `other`.
+
 ## Command line
 
 The script runs under Deno and under Node. Both read `TYPESAFE_API_KEY` from the environment and take the GitHub token from `gh auth token`. `--apply=false` previews the changes.

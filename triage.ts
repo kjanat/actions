@@ -13,6 +13,7 @@ import process from 'node:process';
 
 const threshold = 0.80;
 const fallback = 'other';
+const labelOfLowTriageValueReport = 'triage-report';
 const lower = (s: string) => s.toLowerCase();
 const environmentVariable = (name: string) => process.env[name];
 type Option = { name: string; description?: string | null };
@@ -611,20 +612,165 @@ function picked(answer: ResultFor<Question> | undefined, options: Option[]) {
 	return index ? options[Number(index[1])]?.name : undefined;
 }
 
-async function ensureFallback(gh: Octokit, owner: string, repo: string) {
+async function ensureLabel(
+	gh: Octokit,
+	{ owner, repo }: RepositoryOfTriageTarget,
+	label: { name: string; color: string; description: string },
+) {
 	try {
-		await gh.rest.issues.createLabel({
-			owner,
-			repo,
-			name: fallback,
-			color: 'ededed',
-			description: 'No more specific triage label matched.',
-		});
+		await gh.rest.issues.createLabel({ owner, repo, ...label });
 	} catch (error) {
 		if (!(error instanceof Error && 'status' in error && error.status === 422)) throw error;
 		// Another triage job may have created it. Confirm it exists before using it.
-		await gh.rest.issues.getLabel({ owner, repo, name: fallback });
+		await gh.rest.issues.getLabel({ owner, repo, name: label.name });
 	}
+}
+
+const isTopicalLabel = (label: { name: string }) =>
+	lower(label.name) !== fallback && lower(label.name) !== labelOfLowTriageValueReport;
+
+const smallestCountOfFallbackItemsThatShowsLowTriageValue = 10;
+const smallestShareOfFallbackItemsThatShowsLowTriageValue = 0.5;
+const titleOfLowTriageValueReport = 'Triage adds little value in this repository';
+
+type LowTriageValueEvidence = {
+	countOfItems: number;
+	countOfItemsWithTheFallbackLabel: number;
+	topicalLabels: Option[];
+	recentItemsWithTheFallbackLabel: { number: number; title: string }[];
+};
+
+export function triageAddsLittleValue(evidence: LowTriageValueEvidence): boolean {
+	if (!evidence.topicalLabels.length) return true;
+	return evidence.countOfItemsWithTheFallbackLabel >= smallestCountOfFallbackItemsThatShowsLowTriageValue
+		&& evidence.countOfItemsWithTheFallbackLabel
+			>= smallestShareOfFallbackItemsThatShowsLowTriageValue * evidence.countOfItems;
+}
+
+export function bodyOfLowTriageValueReport(evidence: LowTriageValueEvidence): string {
+	const tableCell = (text: string) => text.replace(/\|/g, '\\|').replace(/\s+/g, ' ');
+	const catalog = evidence.topicalLabels.length
+		? [
+			'| Label | Description |',
+			'| --- | --- |',
+			...evidence.topicalLabels.map((label) =>
+				`| \`${tableCell(label.name)}\` | ${tableCell(label.description ?? '')} |`
+			),
+		]
+		: ['The repository has zero labels for the classifier to choose from.'];
+	return [
+		`The triage action gave the fallback label \`${fallback}\` to ${evidence.countOfItemsWithTheFallbackLabel} of ${evidence.countOfItems} issues and pull requests in this repository. The classifier assigns a label when it is at least ${
+			threshold * 100
+		}% sure that the label fits. \`${fallback}\` marks an item where every label stayed below that level.`,
+		'',
+		'## Labels the classifier chooses from',
+		'',
+		...catalog,
+		'',
+		`## Recent items with \`${fallback}\``,
+		'',
+		...evidence.recentItemsWithTheFallbackLabel.map((item) => `- #${item.number} ${item.title}`),
+		'',
+		'## What raises the value',
+		'',
+		'- Add labels for the kinds of work in the list above.',
+		'- Give every label a description. The classifier reads the name and the description of a label.',
+		'- Run the triage workflow with the target `all` to relabel the existing items.',
+		'',
+		'The action opens this report once per repository. Close it to dismiss it.',
+	].join('\n');
+}
+
+const lowTriageValueQuery = `query($owner: String!, $repo: String!, $fallback: String!, $report: String!) {
+  repository(owner: $owner, name: $repo) {
+    issues { totalCount }
+    pullRequests { totalCount }
+    issuesWithFallback: issues(labels: [$fallback], first: 10, orderBy: { field: CREATED_AT, direction: DESC }) {
+      totalCount
+      nodes { number title }
+    }
+    pullRequestsWithFallback: pullRequests(labels: [$fallback], first: 10, orderBy: { field: CREATED_AT, direction: DESC }) {
+      totalCount
+      nodes { number title }
+    }
+    reports: issues(labels: [$report], first: 1) { totalCount }
+  }
+}`;
+type CountedItems = { totalCount: number; nodes: ({ number: number; title: string } | null)[] };
+type LowTriageValuePage = {
+	repository: {
+		issues: { totalCount: number };
+		pullRequests: { totalCount: number };
+		issuesWithFallback: CountedItems;
+		pullRequestsWithFallback: CountedItems;
+		reports: { totalCount: number };
+	};
+};
+
+export async function reportLowTriageValueOfRepository(
+	gh: Octokit,
+	repository: RepositoryOfTriageTarget,
+	apply: boolean,
+	out: Pick<Out, 'json'>,
+) {
+	const { owner, repo } = repository;
+	const catalog = await gh.paginate(gh.rest.issues.listLabelsForRepo, { owner, repo, per_page: 100 });
+	const page: LowTriageValuePage = await gh.graphql(lowTriageValueQuery, {
+		owner,
+		repo,
+		fallback: catalog.find((label) => lower(label.name) === fallback)?.name ?? fallback,
+		report: labelOfLowTriageValueReport,
+	});
+	const { issues, pullRequests, issuesWithFallback, pullRequestsWithFallback, reports } = page.repository;
+	const evidence: LowTriageValueEvidence = {
+		countOfItems: issues.totalCount + pullRequests.totalCount,
+		countOfItemsWithTheFallbackLabel: issuesWithFallback.totalCount + pullRequestsWithFallback.totalCount,
+		topicalLabels: catalog.filter(isTopicalLabel),
+		recentItemsWithTheFallbackLabel: [...issuesWithFallback.nodes, ...pullRequestsWithFallback.nodes]
+			.filter((item) => item !== null)
+			.sort((older, newer) => newer.number - older.number)
+			.slice(0, 10),
+	};
+	if (reports.totalCount || !triageAddsLittleValue(evidence)) return;
+	const record = { repository: `${owner}/${repo}`, report: titleOfLowTriageValueReport };
+	if (!apply) {
+		out.json({ mode: 'preview', ...record });
+		return;
+	}
+	await ensureLabel(gh, repository, {
+		name: labelOfLowTriageValueReport,
+		color: 'fef2c0',
+		description: 'Report from the triage action about its own value.',
+	});
+	const created = await gh.rest.issues.create({
+		owner,
+		repo,
+		title: titleOfLowTriageValueReport,
+		body: bodyOfLowTriageValueReport(evidence),
+		labels: [labelOfLowTriageValueReport],
+	});
+	out.json({ mode: 'report', ...record, url: created.data.html_url });
+}
+
+export async function triageEveryTargetThenReportLowTriageValue(
+	targets: Target[],
+	triageOneTargetAndTellWhetherItFellBack: (target: Target) => Promise<boolean>,
+	reportLowTriageValue: (repository: RepositoryOfTriageTarget) => Promise<void>,
+	out: Pick<Out, 'json'>,
+) {
+	const repositoriesWhereTriageFellBack = new Map<string, RepositoryOfTriageTarget>();
+	let failureOfTriage: unknown;
+	try {
+		await triageEveryTarget(targets, async (target) => {
+			if (!await triageOneTargetAndTellWhetherItFellBack(target)) return;
+			const { owner, repo } = target;
+			repositoriesWhereTriageFellBack.set(lower(`${owner}/${repo}`), { owner, repo });
+		}, out);
+	} catch (error) {
+		failureOfTriage = error;
+	}
+	for (const repository of repositoriesWhereTriageFellBack.values()) await reportLowTriageValue(repository);
+	if (failureOfTriage !== undefined) throw failureOfTriage;
 }
 
 async function main(options: TriageOptions, out: TriageOutput) {
@@ -640,9 +786,10 @@ async function main(options: TriageOptions, out: TriageOutput) {
 		request.headers['x-github-api-version'] = '2026-03-10';
 	});
 	const ai = new TypeSafeClient({ apiKey, compression: false });
-	await triageEveryTarget(
+	await triageEveryTargetThenReportLowTriageValue(
 		await triageTargetsOfSelections(gh, selections, options.repositoryOfGitHubActionsWorkflowRun),
 		(target) => triageOneTarget({ gh, ai, target, apply, allowed }, out),
+		(repository) => reportLowTriageValueOfRepository(gh, repository, apply, out),
 		out,
 	);
 }
@@ -664,7 +811,7 @@ async function triageOneTarget(
 		gh.paginate(gh.rest.issues.listLabelsForRepo, { owner, repo, per_page: 100 }),
 	]);
 	const isPR = Boolean(item.pull_request);
-	const labels = catalog.filter((l) => lower(l.name) !== fallback && (!allowed || allowed.has(lower(l.name))));
+	const labels = catalog.filter((l) => isTopicalLabel(l) && (!allowed || allowed.has(lower(l.name))));
 	const existingType = (i: { title: string; type?: { name?: string } | null }) => i.type?.name;
 	const types: Option[] = [];
 	let fields: Field[] = [];
@@ -771,9 +918,13 @@ async function triageOneTarget(
 		issueType: type,
 		fields: Object.fromEntries(updates.map((u) => [u.name, u.value])),
 	});
-	if (!apply) return;
+	if (!apply) return !specific;
 	if (add.some((name) => lower(name) === fallback) && !catalog.some((l) => lower(l.name) === fallback)) {
-		await ensureFallback(gh, owner, repo);
+		await ensureLabel(gh, target, {
+			name: fallback,
+			color: 'ededed',
+			description: 'No more specific triage label matched.',
+		});
 	}
 	if (add.length) {
 		const response = await gh.rest.issues.addLabels({ ...target, labels: add });
@@ -793,6 +944,7 @@ async function triageOneTarget(
 			issue_field_values: updates.map(({ field_id, value }) => ({ field_id, value })),
 		});
 	}
+	return !specific;
 }
 
 export async function runAction() {
