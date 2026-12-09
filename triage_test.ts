@@ -4,6 +4,7 @@ import { parse as parseYaml } from 'jsr:@std/yaml@1';
 import {
 	botAccountNameThatTriggeredGitHubActionsEvent,
 	disallowedBotThatTriggeredGitHubActionsEvent,
+	gitHubActionsEventOnlyChangedTaskListCheckboxes,
 	issueOrPullRequestMatchesTriageTargetSelection,
 	IssueOrPullRequestNotFoundError,
 	issueOrPullRequestNumberFromGitHubActionsEventPayload,
@@ -770,4 +771,87 @@ Deno.test('keeps a repository and its number together when a space separates the
 	]);
 	assertThrows(() => parseTriageTargetSelections(['1 wazero']), Error, 'Expected an issue or pull request');
 	assertThrows(() => parseTriageTargetSelections(['x@open:closed 2']), Error, 'names two states');
+});
+
+const dependencyDashboardBody = [
+	'This issue lists Renovate updates.',
+	'',
+	' - [ ] <!-- rebase-branch=renovate/go-1.x -->chore(deps): update go',
+	'* [x] <!-- approve-branch=renovate/deno-2.x -->chore(deps): update deno',
+	'1. [ ] Check this box to trigger a request for Renovate to run again',
+].join('\n');
+
+function humanEditedIssueBody(previousBody: string, currentBody: string) {
+	return {
+		action: 'edited',
+		changes: { body: { from: previousBody } },
+		issue: { number: 18, title: 'Dependency Dashboard', body: currentBody },
+		sender: { login: 'kaj', type: 'User' },
+	};
+}
+
+Deno.test('recognises an edit that only ticks or clears task list checkboxes', () => {
+	const ticked = dependencyDashboardBody.replace('- [ ] <!-- rebase', '- [x] <!-- rebase');
+	const cleared = dependencyDashboardBody.replace('* [x]', '* [ ]');
+	const tickedNumbered = dependencyDashboardBody.replace('1. [ ]', '1. [X]').replaceAll('\n', '\r\n');
+	for (const currentBody of [ticked, cleared, tickedNumbered]) {
+		assertEquals(
+			gitHubActionsEventOnlyChangedTaskListCheckboxes(humanEditedIssueBody(dependencyDashboardBody, currentBody)),
+			true,
+			currentBody,
+		);
+	}
+	assertEquals(
+		gitHubActionsEventOnlyChangedTaskListCheckboxes({
+			action: 'edited',
+			changes: { body: { from: dependencyDashboardBody } },
+			pull_request: { number: 7, body: ticked },
+		}),
+		true,
+	);
+});
+
+Deno.test('treats every other edit as a change to triage', () => {
+	const ticked = dependencyDashboardBody.replace('- [ ] <!-- rebase', '- [x] <!-- rebase');
+	const unchanged = humanEditedIssueBody(dependencyDashboardBody, dependencyDashboardBody);
+	const reworded = humanEditedIssueBody(dependencyDashboardBody, ticked.replace('update go', 'update golang'));
+	const inlineBrackets = humanEditedIssueBody('See [ ] here', 'See [x] here');
+	const retitled = { ...humanEditedIssueBody(dependencyDashboardBody, ticked), changes: { title: { from: 'Old' } } };
+	const retitledAndTicked = {
+		...humanEditedIssueBody(dependencyDashboardBody, ticked),
+		changes: { title: { from: 'Old' }, body: { from: dependencyDashboardBody } },
+	};
+	const opened = { ...humanEditedIssueBody(dependencyDashboardBody, ticked), action: 'opened' };
+	const editedComment = { ...humanEditedIssueBody(dependencyDashboardBody, ticked), comment: { id: 1 } };
+	const emptyBody = { action: 'edited', changes: { body: { from: '- [ ] a' } }, issue: { number: 1, body: null } };
+	for (
+		const eventPayload of [
+			unchanged,
+			reworded,
+			inlineBrackets,
+			retitled,
+			retitledAndTicked,
+			opened,
+			editedComment,
+			emptyBody,
+			humanEditedIssue,
+			{},
+			null,
+		]
+	) {
+		assertEquals(gitHubActionsEventOnlyChangedTaskListCheckboxes(eventPayload), false, JSON.stringify(eventPayload));
+	}
+});
+
+Deno.test('the action skips an edit that only ticks a task list checkbox', async () => {
+	const ticked = dependencyDashboardBody.replace('- [ ] <!-- rebase', '- [x] <!-- rebase');
+	await withGitHubActionsEventPayload(humanEditedIssueBody(dependencyDashboardBody, ticked), async () => {
+		await withTriageActionInputs({}, () => runAction());
+	});
+	const reworded = humanEditedIssueBody(dependencyDashboardBody, `${ticked}\nMore text.`);
+	await withGitHubActionsEventPayload(reworded, async () => {
+		await withTriageActionInputs({}, async () => {
+			await assertRejects(() => runAction(), Error, 'Set the typesafe-api-key input');
+		});
+	});
 });

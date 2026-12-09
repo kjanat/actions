@@ -134,6 +134,10 @@ with:
 
 These rules allow every bot, skip bot comments, skip bot edits of and pushes to pull requests, skip Renovate's activity on its Dependency Dashboard issue and skip `beepboop-by-kjanat`. Set `allowed-bots: "!*"` to skip every bot.
 
+## Checkbox edits
+
+The action skips an `edited` event that only ticks or clears task list checkboxes in the body of the issue or PR. It prints `{"mode":"skip","reason":"only task list checkboxes changed"}` and sends no request to GitHub or TypeSafe. A tick on Renovate's Dependency Dashboard is such an edit.
+
 ## Command line
 
 The script runs under Deno and under Node. Both read `TYPESAFE_API_KEY` from the environment and take the GitHub token from `gh auth token`. `--apply=false` previews the changes.

@@ -432,6 +432,25 @@ function titleOfIssueOrPullRequestInGitHubActionsEventPayload(eventPayload: unkn
 	return '';
 }
 
+const taskListCheckboxPattern = /^(\s*(?:[-*+]|\d+[.)])\s+\[)[ xX](?=\])/gm;
+const bodyWithEveryTaskListCheckboxUnchecked = (body: string) =>
+	body.replace(/\r\n/g, '\n').replace(taskListCheckboxPattern, '$1 ');
+
+export function gitHubActionsEventOnlyChangedTaskListCheckboxes(eventPayload: unknown): boolean {
+	if (propertyOfUnknownObject(eventPayload, 'action') !== 'edited') return false;
+	if (propertyOfUnknownObject(eventPayload, 'comment') != null) return false;
+	const changes = propertyOfUnknownObject(eventPayload, 'changes');
+	if (propertyOfUnknownObject(changes, 'title') !== undefined) return false;
+	const previousBody = propertyOfUnknownObject(propertyOfUnknownObject(changes, 'body'), 'from');
+	const currentBody = propertyOfUnknownObject(
+		propertyOfUnknownObject(eventPayload, 'issue') ?? propertyOfUnknownObject(eventPayload, 'pull_request'),
+		'body',
+	);
+	if (typeof previousBody !== 'string' || typeof currentBody !== 'string') return false;
+	return previousBody !== currentBody
+		&& bodyWithEveryTaskListCheckboxUnchecked(previousBody) === bodyWithEveryTaskListCheckboxUnchecked(currentBody);
+}
+
 function allowedBotRuleMatchesGitHubActionsEvent(
 	rule: AllowedBotRule,
 	botAccountName: string,
@@ -806,6 +825,10 @@ export async function runAction() {
 			on: kindOfGitHubActionsEventPayload(eventPayload),
 			decidedBy: disallowedBot.decidingAllowedBotsEntry ?? 'default',
 		});
+		return;
+	}
+	if (gitHubActionsEventOnlyChangedTaskListCheckboxes(eventPayload)) {
+		out.json({ mode: 'skip', reason: 'only task list checkboxes changed' });
 		return;
 	}
 	await main({
