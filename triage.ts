@@ -4,15 +4,8 @@
 import { Octokit } from 'https://esm.sh/@octokit/rest@22?bundle';
 import type { Question, ResultFor } from 'https://esm.sh/@typesafe-ai/sdk@0?bundle';
 import { choice, noul, TypeSafeClient } from 'https://esm.sh/@typesafe-ai/sdk@0?bundle';
-import {
-	arg,
-	cli,
-	CLIError,
-	command,
-	createOutput,
-	flag,
-	type Out,
-} from 'https://esm.sh/jsr/@kjanat/dreamcli@5?bundle';
+import type { Out } from 'https://esm.sh/jsr/@kjanat/dreamcli@5?bundle';
+import { arg, cli, CLIError, command, createOutput, flag } from 'https://esm.sh/jsr/@kjanat/dreamcli@5?bundle';
 import { spawnSync } from 'node:child_process';
 import { writeSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
