@@ -1,4 +1,4 @@
-name: kprint fmt 
+name: kprint fmt
 description: format yo' shit
 branding:
   { icon: umbrella, color: green }
@@ -43,6 +43,7 @@ runs:
   steps:
     - id: resolve
       shell: bash
+      # pretty-yaml-ignore
       env:
         ver: ${{ case(inputs.nightly == 'true',   'nightly',
                       inputs.version == 'latest', 'latest',
