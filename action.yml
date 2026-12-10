@@ -23,6 +23,9 @@ inputs:
   apply:
     description: Write the suggested changes to GitHub. Set to false to preview them.
     default: "true"
+  diff:
+    description: Send the changed files, the changed lines that repeat across files and the diff of a pull request to the classifier. A large pull request is reduced to its core parts. Set to false to send only the title, body and file paths.
+    default: "true"
 
 runs:
   using: node24

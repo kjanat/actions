@@ -52,7 +52,9 @@ function runWithNode(
 	{ standardInput = '', environment = {}, nodeArguments = [] } = {},
 ) {
 	const inheritedEnvironment = Object.fromEntries(
-		Object.entries(process.env).filter(([name]) => name !== 'TYPESAFE_API_KEY' && !name.startsWith('INPUT_')),
+		Object.entries(process.env).filter(([name]) =>
+			name !== 'TYPESAFE_API_KEY' && name !== 'TRIAGE_DIFF' && !name.startsWith('INPUT_')
+		),
 	);
 	return spawnSync(
 		process.execPath,
@@ -127,7 +129,7 @@ const nodeArgumentsThatStubTheNetwork = [
 	fileURLToPath(new URL('./fetch-stub-for-triage-node-tests.mjs', import.meta.url)),
 ];
 const scoresOfStubbedPullRequest = [
-	'labels: every label at or above 0.80 is assigned, and an assigned label below 0.30 is removed when it also scores below 0.30 as a maintainer decision. Picked: ci',
+	'labels: every label at or above 0.40 is assigned, and an assigned label below 0.30 is removed when it also scores below 0.30 as a maintainer decision. Picked: ci',
 	'  0.910 + ci',
 	'  0.200   bug',
 	'  0.050   docs',
@@ -174,9 +176,9 @@ test('the action prints the scores of every target in a folded log group', () =>
 });
 
 const scoresOfStubbedIssueWithLabels = [
-	'labels: every label at or above 0.80 is assigned, and an assigned label below 0.30 is removed when it also scores below 0.30 as a maintainer decision. Picked: bug. Removed: ci',
+	'labels: every label at or above 0.40 is assigned, and an assigned label below 0.30 is removed when it also scores below 0.30 as a maintainer decision. Picked: bug, docs. Removed: ci',
 	'  0.940 + bug',
-	'  0.500   docs',
+	'  0.500 + docs',
 	'  0.080 - ci',
 	'  0.030   wontfix',
 	'assigned labels as maintainer decisions: a label at or above 0.30 records a maintainer decision and stays. Picked: none',
@@ -231,4 +233,57 @@ test('the command removes an assigned topical label that scores low', () => {
 	} finally {
 		rmSync(directory, { recursive: true });
 	}
+});
+
+function statesSentToTypeSafeByTheCommand(commandLineArguments, environment = {}) {
+	const directory = mkdtempSync(join(tmpdir(), 'triage-diff-test-'));
+	try {
+		const requestLog = join(directory, 'requests.log');
+		const result = runWithNode('./triage.node.mjs', commandLineArguments, {
+			nodeArguments: nodeArgumentsThatStubTheNetwork,
+			environment: {
+				TYPESAFE_API_KEY: 'stub',
+				GITHUB_ACTIONS: 'true',
+				GITHUB_TOKEN: 'stub',
+				FETCH_STUB_REQUEST_LOG: requestLog,
+				...environment,
+			},
+		});
+		assert.equal(result.status, 0, result.stderr);
+		return readFileSync(requestLog, 'utf8').split('\n').filter((line) => line.startsWith('STATE '))
+			.map((line) => JSON.parse(line.slice('STATE '.length)));
+	} finally {
+		rmSync(directory, { recursive: true });
+	}
+}
+
+const stateOfStubbedPullRequestWithoutChanges = {
+	repository: 'octo/x',
+	kind: 'pull request',
+	title: 'Update the CI workflow',
+	body: 'Moves the lint job to a newer runner.',
+	changedPaths: '.github/workflows/ci.yml',
+};
+
+test('the command sends the changed files and the diff of a pull request', () => {
+	assert.deepEqual(statesSentToTypeSafeByTheCommand(['--apply=false', 'octo/x#7']), [{
+		...stateOfStubbedPullRequestWithoutChanges,
+		changedFiles: 'modified +1 −1 .github/workflows/ci.yml',
+		diff: [
+			'--- .github/workflows/ci.yml',
+			'@@ -5 +5 @@',
+			'-    runs-on: ubuntu-22.04',
+			'+    runs-on: ubuntu-24.04',
+		].join('\n'),
+	}]);
+});
+
+test('the command leaves the changes of a pull request out with --diff=false or TRIAGE_DIFF=false', () => {
+	assert.deepEqual(statesSentToTypeSafeByTheCommand(['--apply=false', '--diff=false', 'octo/x#7']), [
+		stateOfStubbedPullRequestWithoutChanges,
+	]);
+	assert.deepEqual(
+		statesSentToTypeSafeByTheCommand(['--apply=false', 'octo/x#7'], { TRIAGE_DIFF: 'false' }),
+		[stateOfStubbedPullRequestWithoutChanges],
+	);
 });

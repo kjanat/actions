@@ -46,7 +46,17 @@ const responsesByUrlPrefix = [
 			{ name: 'docs', description: 'Documentation' },
 		],
 	],
-	['https://api.github.com/repos/octo/x/pulls/7/files', [{ filename: '.github/workflows/ci.yml' }]],
+	[
+		'https://api.github.com/repos/octo/x/pulls/7/files',
+		[{
+			filename: '.github/workflows/ci.yml',
+			status: 'modified',
+			additions: 1,
+			deletions: 1,
+			changes: 2,
+			patch: '@@ -5 +5 @@\n-    runs-on: ubuntu-22.04\n+    runs-on: ubuntu-24.04',
+		}],
+	],
 ];
 
 globalThis.fetch = (input, init = {}) => {
@@ -55,6 +65,9 @@ globalThis.fetch = (input, init = {}) => {
 	if (process.env.FETCH_STUB_REQUEST_LOG) appendFileSync(process.env.FETCH_STUB_REQUEST_LOG, `${method} ${url}\n`);
 	if (url === 'https://api.typesafe.ai/v1/systemone') {
 		const { state } = JSON.parse(init.body);
+		if (process.env.FETCH_STUB_REQUEST_LOG) {
+			appendFileSync(process.env.FETCH_STUB_REQUEST_LOG, `STATE ${JSON.stringify(state)}\n`);
+		}
 		return Promise.resolve(
 			Response.json({
 				model: 'jev-1.14.0',

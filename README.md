@@ -2,7 +2,7 @@
 
 `kjanat/actions@triage` classifies issues and pull requests with TypeSafe. It uses the target repository's label catalog and, for issues, can also suggest an issue type, priority, effort, start date, and target date when those fields are available. It prints the proposed changes as JSON and applies them by default. Set `apply: "false"` to preview them.
 
-The action sends excerpts of the title, body, and pull request file paths to TypeSafe. It runs its bundled script on the runner's Node 24 and needs no checkout or setup step in the caller workflow.
+The action sends excerpts of the title and body to TypeSafe. For a pull request it also sends the changed file paths, one line per changed file with its added and removed line counts, the changed lines that repeat across files, and the diff, all read through the GitHub API with the action's token. A diff over 24,000 characters is reduced to its core parts: hunks of source files first, then tests, documentation and configuration, one hunk of every file before a second hunk of any file. A file that repeats one mechanical edit gets one hunk. The reduced diff names the lockfiles, generated and vendored files, binary files and data files over 400 changed lines that it leaves out. Set `diff: "false"` to send only the title, body and file paths. It runs its bundled script on the runner's Node 24 and needs no checkout or setup step in the caller workflow.
 
 ## Caller workflow
 
@@ -49,6 +49,7 @@ jobs:
 | `labels`           | All existing labels are candidates                                 | Provide a JSON array such as `["bug","documentation"]` to limit classification to topical labels. The `other` fallback is handled separately. |
 | `allowed-bots`     | Every bot, with [exceptions](#bot-activity)                        | Rules for bot accounts whose activity may trigger triage. See [Bot activity](#bot-activity).                                                  |
 | `apply`            | `"true"`                                                           | Set to `"false"` to preview. Preview still calls TypeSafe.                                                                                    |
+| `diff`             | `"true"`                                                           | Set to `"false"` to send a pull request without its changed files, repeated changed lines and diff.                                           |
 
 ## Targets
 
@@ -151,13 +152,13 @@ The action asks the classifier about every topical label, including the labels t
 - The label scores below 0.30 for the item.
 - The label scores below 0.30 as a maintainer decision, approval, workflow state or automation command.
 
-The second question keeps labels such as `wontfix`, `duplicate` and `good first issue`, which the classifier never assigns. A label that scores between 0.30 and 0.80 keeps its current state, on the item or off it. Labels outside the `labels` input stay untouched.
+The second question keeps labels such as `wontfix`, `duplicate` and `good first issue`, which the classifier never assigns. A label that scores between 0.30 and 0.40 keeps its current state, on the item or off it. Labels outside the `labels` input stay untouched.
 
 `removeLabels` in the JSON record lists the removed labels, and the score listing marks them with `-`. TypeSafe suggests 0.3 as the starting cutoff for a confident no.
 
 ## Low triage value
 
-`other` is the fallback label for an item where every label stayed below the classifier's 80% level. After a run that fell back to `other`, the action counts the items with that label. It opens one issue titled "Triage adds little value in this repository" when either of these holds:
+`other` is the fallback label for an item where every label stayed below the classifier's 40% level. After a run that fell back to `other`, the action counts the items with that label. It opens one issue titled "Triage adds little value in this repository" when either of these holds:
 
 - The repository has zero labels besides `other`.
 - At least 10 items carry `other`, and they make up at least half of all issues and PRs.
@@ -168,7 +169,7 @@ The check costs one label listing and one GraphQL request, and only in runs that
 
 ## Command line
 
-The script runs under Deno and under Node. Both read `TYPESAFE_API_KEY` from the environment and take the GitHub token from `gh auth token`. `--apply=false` previews the changes. `--verbose` prints, for every item, the probability of each label and option, the 0.80 cutoff and the pick, to standard error. The action prints the same scores in a folded log group per item.
+The script runs under Deno and under Node. Both read `TYPESAFE_API_KEY` from the environment and take the GitHub token from `gh auth token`. `--apply=false` previews the changes. `--diff=false`, or `TRIAGE_DIFF=false` in the environment, sends a pull request without its changed files, repeated changed lines and diff. `--verbose` prints, for every item, the probability of each label and option, the 0.40 cutoff and the pick, to standard error. The action prints the same scores in a folded log group per item.
 
 Deno runs it straight from the branch:
 
@@ -310,7 +311,7 @@ GitHub serves its documentation as markdown at `https://docs.github.com/api/arti
 
    Ask me whether the policy covers the triage workflow or every workflow in the repository. Leave out `conditions` for every workflow. Compare the event list with the `allowed_events` values in the policy reference and add the events that the reference lists and the body lacks.
 
-   The triage action checks out and runs nothing from the pull request. It reads the title, the body and the changed file paths through the GitHub API. Tell me this before you create the policy, and wait for my approval.
+   The triage action checks out and runs nothing from the pull request. It reads the title, the body, the changed files and their patches through the GitHub API. Tell me this before you create the policy, and wait for my approval.
 
 5. **Labels.** The classifier judges each label by its name and its description. List the labels:
 
