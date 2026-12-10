@@ -61,7 +61,7 @@ runs:
     - name: emit version
       id: package
       shell: bash
-      env: { json: "${{ env.KPRINT_INSTALL_DIR }}/lib/node_modules/@kprint/kprint/package.json" }
+      env: { json: "${{ env.KPRINT_INSTALL_DIR }}/lib/node_modules/@kjanat/fmt/node_modules/@kprint/kprint/package.json" }
       run: jq -r '.packages."node_modules/@kprint/kprint".version // empty | "version=\(.)"' "${{ env.json }}" | tee -a "${GITHUB_OUTPUT}"
     - id: fmt
       name: Run "${{ steps.resolve.outputs.KPRINT_PKG }}"
