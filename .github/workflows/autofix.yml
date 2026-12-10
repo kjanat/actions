@@ -1,0 +1,13 @@
+name: autofix.ci
+on: { push: { branches: ["**"] } }
+jobs:
+  autofix:
+    name: kprint fmt
+    permissions: { contents: read }
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    cancel-timeout-minutes: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: kjanat/actions@fmt
+      - uses: autofix-ci/action@v1
