@@ -31,7 +31,7 @@ permissions: {}
 
 jobs:
   triage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     cancel-timeout-minutes: 1
     environment: { deployment: false, name: triage }
@@ -235,7 +235,7 @@ GitHub serves its documentation as markdown at `https://docs.github.com/api/arti
    
    jobs:
      triage:
-       runs-on: ubuntu-latest
+       runs-on: ubuntu-slim
        timeout-minutes: 5
        cancel-timeout-minutes: 1
        environment: { deployment: false, name: triage }
