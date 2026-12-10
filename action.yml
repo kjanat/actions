@@ -33,7 +33,7 @@ inputs:
 
 outputs:
   version:
-    description: 'Extracted @kprint/kprint version'
+    description: "Extracted @kprint/kprint version"
     value: ${{ steps.package.outputs.version }}
 
 runs:
@@ -56,7 +56,7 @@ runs:
       shell: bash
       env: { NPM_CONFIG_TRUST_POLICY_IGNORE_AFTER: 0 }
       working-directory: ${{ runner.temp }}
-      run: npm install --prefix '${{ env.KPRINT_INSTALL_DIR }}' --include optional --no-save '${{ steps.resolve.outputs.KPRINT_PKG }}'
+      run: npm install --prefix '${{ env.KPRINT_INSTALL_DIR }}' --allow-scripts=@kprint/kprint --include optional --no-save '${{ steps.resolve.outputs.KPRINT_PKG }}'
     - name: emit version
       id: package
       shell: bash
