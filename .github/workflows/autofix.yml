@@ -1,0 +1,15 @@
+name: autofix.ci
+on: push
+jobs:
+  autofix:
+    # An autofix commit pushed to a stacked PR rewrites a layer the merge queue coordinates
+    name: kprint fmt
+    if: github.event.pull_request.stack == null
+    permissions: { contents: read }
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    cancel-timeout-minutes: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: kjanat/actions@fmt
+      - uses: autofix-ci/action@v1
