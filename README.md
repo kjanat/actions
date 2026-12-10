@@ -12,9 +12,9 @@ Save this as `.github/workflows/triage.yml` in the repository to triage.
 name: Triage issues and pull requests
 on:
   issues:
-    types: [opened, edited, reopened]
+    types: [opened, edited, reopened, reopened]
   pull_request_target:
-    types: [opened, edited, reopened, synchronize]
+    types: [opened, edited, reopened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       target:
@@ -216,21 +216,21 @@ GitHub serves its documentation as markdown at `https://docs.github.com/api/arti
    name: Triage issues and pull requests
    on:
      issues:
-       types: [opened, edited, reopened]
+       types: [opened, edited, reopened, reopened]
      pull_request_target:
-       types: [opened, edited, reopened, synchronize]
+       types: [opened, edited, reopened, synchronize, reopened, ready_for_review]
      workflow_dispatch:
        inputs:
          target:
            description: Issues or pull requests to triage. Empty triages every unlabeled one.
            required: false
            type: string
-
+   
    concurrency:
      group: triage-${{ github.repository }}-${{ github.event.issue.number || github.event.pull_request.number || inputs.target }}
      cancel-in-progress: true
    permissions: {}
-
+   
    jobs:
      triage:
        runs-on: ubuntu-latest
