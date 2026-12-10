@@ -1,4 +1,4 @@
-name: kprint fmt
+name: kprint fmt 
 description: format yo' shit
 branding:
   { icon: umbrella, color: green }
