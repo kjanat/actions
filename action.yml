@@ -37,6 +37,10 @@ inputs:
       - auto # predicts optimal engine based on stuff
       - interpreter # most reliable, slower
       - native # if cached, fastest. compilation is prone to lock up
+  path:
+    description: Save to GITHUB_PATH
+    default: true
+    type: boolean
 
 outputs:
   version:
@@ -57,10 +61,12 @@ runs:
                       inputs.version == 'latest', 'latest',
                       inputs.version )}}
         dir: ${{ runner.temp }}/kprint-fmt
+        eng: ${{ inputs.wasm-engine }}
       run: |
-        echo "KPRINT_INSTALL_DIR=${dir}"     | tee -a "${GITHUB_ENV}" && mkdir -p "${dir}"
-        echo "KPRINT_PKG=@kjanat/fmt@${ver}" | tee -a "${GITHUB_OUTPUT}"
-        echo "KPRINT_VER=${ver}"             | tee -a "${GITHUB_OUTPUT}"
+        echo "KPRINT_INSTALL_DIR=${dir}"        | tee -a "${GITHUB_ENV}" && mkdir -p "${dir}"
+        echo "DPRINT_WASM_FORMAT_ENGINE=${eng}" | tee -a "${GITHUB_ENV}"
+        echo "KPRINT_PKG=@kjanat/fmt@${ver}"    | tee -a "${GITHUB_OUTPUT}"
+        echo "KPRINT_VER=${ver}"                | tee -a "${GITHUB_OUTPUT}"
     - id: install
       name: Install kprint ${{ case(contains(fromJSON('["nightly", "latest"]'), steps.resolve.outputs.KPRINT_VER), steps.resolve.outputs.KPRINT_VER, format('v{0}', inputs.version) )}}
       shell: bash
@@ -75,5 +81,8 @@ runs:
     - id: fmt
       name: Run @kjanat/fmt@${{ steps.package.outputs.version }}
       shell: bash
-      env: { DPRINT_WASM_FORMAT_ENGINE: "${{ inputs.wasm-engine }}" }
       run: exec '${{ env.KPRINT_INSTALL_DIR }}/bin/kfmt' --allow-no-files --diff${{ case(inputs.autofix == 'true', ' --excludes .github', '') }} ${{ inputs.extraArgs }}
+    - name: Export GITHUB_{PATH,ENV}
+      if: ${{ steps.install.outcome == 'success' && inputs.path == 'true' }}
+      shell: bash
+      run: echo '${{ env.KPRINT_INSTALL_DIR }}/bin' >> "${GITHUB_PATH}"
