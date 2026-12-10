@@ -31,25 +31,38 @@ inputs:
     description: extra arguments to add
     default: null
 
+outputs:
+  version:
+    description: 'Extracted @kprint/kprint version'
+    value: ${{ steps.package.outputs.version }}
+
 runs:
   # For more on composite actions, see:
   # https://docs.github.com/en/actions/sharing-automations/creating-actions/creating-a-composite-action
   using: composite
   steps:
-    - id: fmt
+    - id: resolve
       shell: bash
-      name: >-
-        Run kprint
-        ${{ case(
-        inputs.nightly == 'true', 'nightly',
-        inputs.version == 'latest', 'latest',
-        format('v{0}', inputs.version)
-        )}}
       env:
-        cmd: "--allow-no-files --diff ${{ case(inputs.autofix == 'true', '--excludes .github', '') }}"
-        pkg: "${{ format('@kjanat/fmt@{0}', case(inputs.nightly == 'true', 'nightly', inputs.version)) }}"
-        NPM_CONFIG_TRUST_POLICY_IGNORE_AFTER: 0
-        dir: ${{ runner.temp }}/kprint-fmt
+        ver: ${{ case(inputs.nightly == 'true',   'nightly',
+                      inputs.version == 'latest', 'latest',
+                      inputs.version )}}
       run: |
-        npm install --prefix "${dir}" --no-save --silent "${pkg}"
-        "${dir}/node_modules/.bin/fmt" ${{ env.cmd }} ${{ inputs.extraArgs }} # ignore[script-interpolation] -- not my issue
+        echo "KPRINT_INSTALL_DIR=${RUNNER_TEMP}/kprint-fmt" | tee -a "${GITHUB_ENV}"
+        echo "KPRINT_PKG=@kjanat/fmt@${ver}"                | tee -a "${GITHUB_OUTPUT}"
+        echo "KPRINT_VER=${ver}"                            | tee -a "${GITHUB_OUTPUT}"
+    - id: install
+      name: Install kprint ${{ case(contains(fromJSON('["nightly", "latest"]'), steps.resolve.outputs.KPRINT_VER), steps.resolve.outputs.KPRINT_VER, format('v{0}', inputs.version) )}}
+      shell: bash
+      env: { NPM_CONFIG_TRUST_POLICY_IGNORE_AFTER: 0 }
+      working-directory: ${{ runner.temp }}
+      run: npm install --prefix '${{ env.KPRINT_INSTALL_DIR }}' --include optional --no-save '${{ steps.resolve.outputs.KPRINT_PKG }}'
+    - name: emit version
+      id: package
+      shell: bash
+      env: { json: "${{ steps.resolve.outputs.KPRINT_INSTALL_DIR }}/node_modules/.package-lock.json" }
+      run: jq -r '.packages."node_modules/@kprint/kprint".version // empty | "version=\(.)"' "${{ env.json }}" | tee -a "${GITHUB_OUTPUT}"
+    - id: fmt
+      name: Run "${{ steps.resolve.outputs.KPRINT_PKG }}"
+      shell: bash
+      run: exec '${{ steps.resolve.outputs.KPRINT_INSTALL_DIR }}/node_modules/.bin/kprint' fmt --allow-no-files --diff${{ case(inputs.autofix == 'true', ' --excludes .github', '') }} ${{ inputs.extraArgs }}
