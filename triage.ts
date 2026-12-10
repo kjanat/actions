@@ -11,7 +11,7 @@ import { writeSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import process from 'node:process';
 
-const threshold = 0.80;
+const threshold = 0.40;
 const cutoffBelowWhichAnAssignedTopicalLabelIsRemoved = 0.30;
 const fallback = 'other';
 const labelOfLowTriageValueReport = 'triage-report';
