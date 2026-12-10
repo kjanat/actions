@@ -60,9 +60,9 @@ runs:
     - name: emit version
       id: package
       shell: bash
-      env: { json: "${{ steps.resolve.outputs.KPRINT_INSTALL_DIR }}/node_modules/.package-lock.json" }
+      env: { json: "${{ env.KPRINT_INSTALL_DIR }}/node_modules/.package-lock.json" }
       run: jq -r '.packages."node_modules/@kprint/kprint".version // empty | "version=\(.)"' "${{ env.json }}" | tee -a "${GITHUB_OUTPUT}"
     - id: fmt
       name: Run "${{ steps.resolve.outputs.KPRINT_PKG }}"
       shell: bash
-      run: exec '${{ steps.resolve.outputs.KPRINT_INSTALL_DIR }}/node_modules/.bin/kprint' fmt --allow-no-files --diff${{ case(inputs.autofix == 'true', ' --excludes .github', '') }} ${{ inputs.extraArgs }}
+      run: exec '${{ env.KPRINT_INSTALL_DIR }}/node_modules/.bin/kprint' fmt --allow-no-files --diff${{ case(inputs.autofix == 'true', ' --excludes .github', '') }} ${{ inputs.extraArgs }}
