@@ -47,10 +47,11 @@ runs:
         ver: ${{ case(inputs.nightly == 'true',   'nightly',
                       inputs.version == 'latest', 'latest',
                       inputs.version )}}
+        dir: ${{ runner.temp }}/kprint-fmt
       run: |
-        echo "KPRINT_INSTALL_DIR=${RUNNER_TEMP}/kprint-fmt" | tee -a "${GITHUB_ENV}"
-        echo "KPRINT_PKG=@kjanat/fmt@${ver}"                | tee -a "${GITHUB_OUTPUT}"
-        echo "KPRINT_VER=${ver}"                            | tee -a "${GITHUB_OUTPUT}"
+        echo "KPRINT_INSTALL_DIR=${dir}"     | tee -a "${GITHUB_ENV}" && mkdir -p "${dir}"
+        echo "KPRINT_PKG=@kjanat/fmt@${ver}" | tee -a "${GITHUB_OUTPUT}"
+        echo "KPRINT_VER=${ver}"             | tee -a "${GITHUB_OUTPUT}"
     - id: install
       name: Install kprint ${{ case(contains(fromJSON('["nightly", "latest"]'), steps.resolve.outputs.KPRINT_VER), steps.resolve.outputs.KPRINT_VER, format('v{0}', inputs.version) )}}
       shell: bash
