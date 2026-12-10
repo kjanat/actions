@@ -66,4 +66,4 @@ runs:
     - id: fmt
       name: Run "@kjanat/fmt@${{ steps.package.outputs.version }}"
       shell: bash
-      run: exec '${{ env.KPRINT_INSTALL_DIR }}/node_modules/.bin/kprint' fmt --allow-no-files --diff${{ case(inputs.autofix == 'true', ' --excludes .github', '') }} ${{ inputs.extraArgs }}
+      run: exec '${{ env.KPRINT_INSTALL_DIR }}/bin/kprint' fmt --allow-no-files --diff${{ case(inputs.autofix == 'true', ' --excludes .github', '') }} ${{ inputs.extraArgs }}
