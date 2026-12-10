@@ -41,7 +41,8 @@ runs:
   # https://docs.github.com/en/actions/sharing-automations/creating-actions/creating-a-composite-action
   using: composite
   steps:
-    - id: resolve
+    - name: Resolve
+      id: resolve
       shell: bash
       # pretty-yaml-ignore
       env:
@@ -59,12 +60,12 @@ runs:
       env: { NPM_CONFIG_TRUST_POLICY_IGNORE_AFTER: 0 }
       working-directory: ${{ runner.temp }}
       run: npm -q install -g --prefix '${{ env.KPRINT_INSTALL_DIR }}' --allow-scripts=@kprint/kprint --include optional --no-save '${{ steps.resolve.outputs.KPRINT_PKG }}'
-    - name: emit version
+    - name: Emit version
       id: package
       shell: bash
       env: { json: "${{ env.KPRINT_INSTALL_DIR }}/lib/node_modules/@kjanat/fmt/node_modules/@kprint/kprint/package.json" }
       run: jq -r '.version // empty | "version=\(.)"' "${{ env.json }}" | tee -a "${GITHUB_OUTPUT}"
     - id: fmt
-      name: Run "@kjanat/fmt@${{ steps.package.outputs.version }}"
+      name: Run @kjanat/fmt@${{ steps.package.outputs.version }}
       shell: bash
       run: exec '${{ env.KPRINT_INSTALL_DIR }}/bin/kfmt' --allow-no-files --diff${{ case(inputs.autofix == 'true', ' --excludes .github', '') }} ${{ inputs.extraArgs }}
