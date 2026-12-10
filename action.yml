@@ -56,8 +56,8 @@ runs:
       name: Install kprint ${{ case(contains(fromJSON('["nightly", "latest"]'), steps.resolve.outputs.KPRINT_VER), steps.resolve.outputs.KPRINT_VER, format('v{0}', inputs.version) )}}
       shell: bash
       env: { NPM_CONFIG_TRUST_POLICY_IGNORE_AFTER: 0 }
-      working-directory: ${{ env.KPRINT_INSTALL_DIR }}
-      run: npm -q install --allow-scripts=@kprint/kprint --include optional --no-save '${{ steps.resolve.outputs.KPRINT_PKG }}'
+      working-directory: ${{ runner.temp }}
+      run: npm -q install -g --prefix '${{ env.KPRINT_INSTALL_DIR }}' --allow-scripts=@kprint/kprint --include optional --no-save '${{ steps.resolve.outputs.KPRINT_PKG }}'
     - name: emit version
       id: package
       shell: bash
