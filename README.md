@@ -4,6 +4,8 @@
 
 The action sends excerpts of the title and body to TypeSafe. For a pull request it also sends the changed file paths, one line per changed file with its added and removed line counts, the changed lines that repeat across files, and the diff, all read through the GitHub API with the action's token. A diff over 24,000 characters is reduced to its core parts: hunks of source files first, then tests, documentation and configuration, one hunk of every file before a second hunk of any file. A file that repeats one mechanical edit gets one hunk. The reduced diff names the lockfiles, generated and vendored files, binary files and data files over 400 changed lines that it leaves out. Set `diff: "false"` to send only the title, body and file paths. It runs its bundled script on the runner's Node 24 and needs no checkout or setup step in the caller workflow.
 
+If GitHub withholds a pull request's file list, the action logs a warning, classifies the title and body, and preserves existing topical labels.
+
 ## Caller workflow
 
 Save this as `.github/workflows/triage.yml` in the repository to triage.
@@ -30,7 +32,7 @@ permissions: {}
 jobs:
   triage:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     cancel-timeout-minutes: 1
     environment: { deployment: false, name: triage }
     permissions: { issues: write, pull-requests: write }
@@ -234,7 +236,7 @@ GitHub serves its documentation as markdown at `https://docs.github.com/api/arti
    jobs:
      triage:
        runs-on: ubuntu-latest
-       timeout-minutes: 2
+       timeout-minutes: 5
        cancel-timeout-minutes: 1
        environment: { deployment: false, name: triage }
        permissions: { issues: write, pull-requests: write }
@@ -319,7 +321,9 @@ GitHub serves its documentation as markdown at `https://docs.github.com/api/arti
    gh label list --limit 200 --json name,description
    ```
 
-   Show me every label with an empty description and propose one sentence for each. Apply the ones I approve with `gh label edit NAME --description TEXT`.
+   If the catalog is empty or consists mostly of GitHub's default labels, read the repository's README, source layout, and recent issues and pull requests. Propose a small set of topical labels specific to this repository, with a description for each label that tells the classifier when it applies. Preserve existing labels and create the new ones I approve with `gh label create NAME --description TEXT`.
+
+   Show me existing labels with empty descriptions and propose one sentence for each. Apply the edits I approve with `gh label edit NAME --description TEXT`.
 
 6. **Default branch.** GitHub runs `issues` and `pull_request_target` workflows from the default branch. Land the workflow file there the way this repository takes changes, and ask me before you push or open a pull request.
 

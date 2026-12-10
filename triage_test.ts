@@ -1648,6 +1648,7 @@ async function runTheActionAgainstStubbedGitHubAndTypeSafe(
 	item: Record<string, unknown>,
 	listedFiles: Record<string, unknown>[],
 	actionInputs: Record<string, string>,
+	filesError?: { status: number; message: string },
 ): Promise<RunOfTheActionAgainstStubs> {
 	const run: RunOfTheActionAgainstStubs = { requestsToTypeSafe: [], pathsRequestedFromGitHub: [] };
 	const fetchBeforeTheStub = globalThis.fetch;
@@ -1668,6 +1669,9 @@ async function runTheActionAgainstStubbedGitHubAndTypeSafe(
 			return Promise.resolve(Response.json([labelOfEmptyFieldOnEveryLiteral]));
 		}
 		if (url.pathname === '/repos/octo/x/pulls/7/files') {
+			if (filesError) {
+				return Promise.resolve(Response.json({ message: filesError.message }, { status: filesError.status }));
+			}
 			const page = Number(url.searchParams.get('page') ?? '1');
 			const nextPage = `https://api.github.com/repos/octo/x/pulls/7/files?per_page=100&page=${page + 1}`;
 			return Promise.resolve(Response.json(
@@ -1758,6 +1762,35 @@ Deno.test('the action reads more than 100 changed files of a pull request page b
 	const state = propertyOfUnknownObject(run.requestsToTypeSafe[0], 'state');
 	assertEquals(propertyOfUnknownObject(state, 'changedPaths'), paths.join('\n'));
 	assertEquals(propertyOfUnknownObject(state, 'changedFiles'), paths.map((path) => `added +1 −0 ${path}`).join('\n'));
+});
+
+Deno.test('the action triages closed pull requests without file access and keeps their topical labels', async () => {
+	const run = await runTheActionAgainstStubbedGitHubAndTypeSafe(
+		{ ...smallPullRequest, state: 'closed', labels: [labelOfEmptyFieldOnEveryLiteral] },
+		[],
+		{},
+		{ status: 404, message: 'Not Found' },
+	);
+	assertEquals(run.requestsToTypeSafe.length, 1);
+	assertEquals(propertyOfUnknownObject(run.requestsToTypeSafe[0], 'state'), {
+		repository: 'octo/x',
+		kind: 'pull request',
+		title: smallPullRequest.title,
+		body: smallPullRequest.body,
+		changedPaths: '',
+	});
+	assertEquals(Object.keys(propertyOfUnknownObject(run.requestsToTypeSafe[0], 'questions') as object), ['label0']);
+});
+
+Deno.test('the action reports a rate limit on the pull request file list', async () => {
+	await assertRejects(
+		() => runTheActionAgainstStubbedGitHubAndTypeSafe(smallPullRequest, [], {}, {
+			status: 403,
+			message: 'API rate limit exceeded',
+		}),
+		Error,
+		'API rate limit exceeded',
+	);
 });
 
 Deno.test('the action sends an issue without changed files or a diff', async () => {

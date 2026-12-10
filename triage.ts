@@ -515,8 +515,7 @@ type FieldPage = {
 	};
 };
 
-// Some repositories expose labels but no issue metadata to this token.
-async function optionalCatalog<T>(out: TriageOutput, name: string, read: () => Promise<T[]>): Promise<T[]> {
+async function optionalGitHubList<T>(out: TriageOutput, name: string, read: () => Promise<T[]>): Promise<T[]> {
 	try {
 		return await read();
 	} catch (error) {
@@ -1308,22 +1307,19 @@ async function triageOneTarget(
 	let values = new Map<number, Value>();
 	let changedFiles: ChangedFile[] = [];
 	if (isPR) {
-		const listed = await gh.paginate(gh.rest.pulls.listFiles, {
-			owner,
-			repo,
-			pull_number: issue_number,
-			per_page: 100,
-		});
+		const listed = await optionalGitHubList(out, `changed files for ${owner}/${repo}#${issue_number}`, () =>
+			gh.paginate(gh.rest.pulls.listFiles, { owner, repo, pull_number: issue_number, per_page: 100 })
+		);
 		changedFiles = listed.map(changedFileOfListedPullRequestFile);
 	} else {
 		if (!existingType(item)) {
-			const enabled = await optionalCatalog(out, 'issue types', async () => {
+			const enabled = await optionalGitHubList(out, 'issue types', async () => {
 				const res = await gh.request('GET /repos/{owner}/{repo}/issue-types', { owner, repo });
 				return (res.data as (Option & { is_enabled: boolean })[]).filter((t) => t.is_enabled);
 			});
 			types.push(...enabled);
 		}
-		fields = await optionalCatalog(out, 'issue fields', () => repositoryFields(gh, target));
+		fields = await optionalGitHubList(out, 'issue fields', () => repositoryFields(gh, target));
 		if (fields.length) values = await fieldValues(gh, target);
 	}
 
@@ -1354,7 +1350,7 @@ async function triageOneTarget(
 			},
 		);
 	});
-	const namesOfLabelsOnTheItem = new Set(namesOfLabelsOf(item).map(lower));
+	const namesOfLabelsOnTheItem = new Set(isPR && !changedFiles.length ? [] : namesOfLabelsOf(item).map(lower));
 	labels.forEach((label, i) => {
 		if (!namesOfLabelsOnTheItem.has(lower(label.name))) return;
 		questions[`decision${i}`] = noul(
@@ -1401,7 +1397,7 @@ async function triageOneTarget(
 				})),
 			],
 			answers,
-			namesOfLabelsOf(item),
+			[...namesOfLabelsOnTheItem],
 		)),
 	);
 	const matched = labels.filter((_, i) => {
