@@ -81,7 +81,7 @@ test('reads piped targets under Node and rejects an unknown one', () => {
 	assert.match(result.stderr, /Expected an issue or pull request reference/);
 });
 
-function runActionWithEventPayload(eventPayload, actionInputs, nodeArguments = []) {
+function runActionWithEventPayload(eventPayload, actionInputs, nodeArguments = [], environment = {}) {
 	const directory = mkdtempSync(join(tmpdir(), 'triage-action-test-'));
 	try {
 		const eventPayloadPath = join(directory, 'event.json');
@@ -89,6 +89,7 @@ function runActionWithEventPayload(eventPayload, actionInputs, nodeArguments = [
 		return runWithNode('./triage.action.mjs', [], {
 			nodeArguments,
 			environment: {
+				...environment,
 				GITHUB_EVENT_PATH: eventPayloadPath,
 				GITHUB_REPOSITORY: 'octo/x',
 				...Object.fromEntries(
@@ -173,6 +174,50 @@ test('the action prints the scores of every target in a folded log group', () =>
 	const [group, record] = result.stdout.split('::endgroup::\n');
 	assert.equal(group, ['::group::Scores of octo/x#7', ...scoresOfStubbedPullRequest, ''].join('\n'));
 	assert.deepEqual(JSON.parse(record), previewOfStubbedPullRequest);
+});
+
+test('the action skips unavailable targets without hiding an unrelated label error', () => {
+	for (
+		const [number, scenario] of [
+			[7, 'archived'],
+			[7, 'pr-disappeared'],
+			[8, 'deleted'],
+			[9, 'gone'],
+			[7, 'unrelated'],
+		]
+	) {
+		const result = runActionWithEventPayload(
+			{ action: 'opened', issue: { number }, sender: { login: 'kaj', type: 'User' } },
+			{ token: 'stub', 'typesafe-api-key': 'stub', apply: 'true' },
+			nodeArgumentsThatStubTheNetwork,
+			{ FETCH_STUB_SCENARIO: scenario },
+		);
+		if (scenario === 'unrelated') {
+			assert.equal(result.status, 1, result.stdout);
+			assert.match(result.stderr, /PR_other/);
+			continue;
+		}
+		assert.equal(result.status, 0, result.stderr);
+		if (scenario === 'archived' || scenario === 'gone') {
+			assert.doesNotMatch(result.stdout, /Scores of|"mode":"apply"/);
+		}
+		assert.deepEqual(JSON.parse(result.stdout.trim().split('\n').at(-1)), {
+			mode: 'skip',
+			target: `octo/x#${number}`,
+			reason: 'no longer available',
+		});
+	}
+});
+
+test('a queued event skips a deleted issue but a missing explicit target still fails', () => {
+	const event = { action: 'opened', issue: { number: 10 }, sender: { login: 'kaj', type: 'User' } };
+	const inputs = { token: 'stub', 'typesafe-api-key': 'stub', apply: 'true' };
+	const queued = runActionWithEventPayload(event, inputs, nodeArgumentsThatStubTheNetwork);
+	assert.equal(queued.status, 0, queued.stderr);
+	assert.deepEqual(JSON.parse(queued.stdout), { mode: 'skip', target: 'octo/x#10', reason: 'not found' });
+	const explicit = runActionWithEventPayload(event, { ...inputs, target: '10' }, nodeArgumentsThatStubTheNetwork);
+	assert.equal(explicit.status, 1, explicit.stdout);
+	assert.match(explicit.stderr, /octo\/x#10 was not found/);
 });
 
 const scoresOfStubbedIssueWithLabels = [

@@ -3,6 +3,7 @@ import process from 'node:process';
 
 const pullRequest = {
 	number: 7,
+	node_id: 'PR_test7',
 	title: 'Update the CI workflow',
 	body: 'Moves the lint job to a newer runner.',
 	html_url: 'https://github.com/octo/x/pull/7',
@@ -59,10 +60,41 @@ const responsesByUrlPrefix = [
 	],
 ];
 
+let issueDeletedDuringWrite = false;
+
 globalThis.fetch = (input, init = {}) => {
 	const url = typeof input === 'string' ? input : input.url;
 	const method = init.method ?? 'GET';
 	if (process.env.FETCH_STUB_REQUEST_LOG) appendFileSync(process.env.FETCH_STUB_REQUEST_LOG, `${method} ${url}\n`);
+	const scenario = process.env.FETCH_STUB_SCENARIO;
+	if (url === 'https://api.github.com/repos/octo/x/issues/9') {
+		return Promise.resolve(Response.json({ message: 'Gone' }, { status: 410 }));
+	}
+	if (method === 'POST' && url === 'https://api.github.com/repos/octo/x/issues/8/labels' && scenario === 'deleted') {
+		issueDeletedDuringWrite = true;
+		return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }));
+	}
+	if (issueDeletedDuringWrite && url === 'https://api.github.com/repos/octo/x/issues/8') {
+		return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }));
+	}
+	if (scenario && url.startsWith('https://api.github.com/repos/octo/x/pulls/7/files')) {
+		return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }));
+	}
+	if (url === 'https://api.github.com/repos/octo/x/pulls/7' && scenario !== 'archived') {
+		return Promise.resolve(Response.json(pullRequest));
+	}
+	if (method === 'POST' && url === 'https://api.github.com/repos/octo/x/issues/7/labels') {
+		const node = scenario === 'pr-disappeared' ? pullRequest.node_id : 'PR_other';
+		return Promise.resolve(Response.json({
+			message: 'Validation Failed',
+			errors: [{
+				resource: 'Label',
+				code: 'unprocessable',
+				field: 'data',
+				message: `Could not resolve to a node with the global id of '${node}'.`,
+			}],
+		}, { status: 422 }));
+	}
 	if (url === 'https://api.typesafe.ai/v1/systemone') {
 		const { state } = JSON.parse(init.body);
 		if (process.env.FETCH_STUB_REQUEST_LOG) {

@@ -188,12 +188,31 @@ export async function resolveRepositoryOfTriageTargetSelection(
 const nameOfTriageTarget = ({ owner, repo, issue_number }: Target) => `${owner}/${repo}#${issue_number}`;
 
 export class IssueOrPullRequestNotFoundError extends Error {}
+class IssueOrPullRequestGoneError extends IssueOrPullRequestNotFoundError {}
+
+function issueOrPullRequestGone(target: Target, cause: unknown): IssueOrPullRequestGoneError {
+	return new IssueOrPullRequestGoneError(`${nameOfTriageTarget(target)} is no longer available.`, { cause });
+}
+
+function labelWriteCannotResolveTarget(error: unknown, nodeId: string): boolean {
+	if (propertyOfUnknownObject(error, 'status') !== 422) return false;
+	const data = propertyOfUnknownObject(propertyOfUnknownObject(error, 'response'), 'data');
+	const errors = propertyOfUnknownObject(data, 'errors');
+	return Array.isArray(errors) && errors.length > 0 && errors.every((entry: unknown) =>
+		propertyOfUnknownObject(entry, 'resource') === 'Label'
+		&& propertyOfUnknownObject(entry, 'code') === 'unprocessable'
+		&& propertyOfUnknownObject(entry, 'field') === 'data'
+		&& propertyOfUnknownObject(entry, 'message') === `Could not resolve to a node with the global id of '${nodeId}'.`
+	);
+}
 
 export async function readIssueOrPullRequestOfTriageTarget(gh: Octokit, target: Target) {
 	try {
 		return (await gh.rest.issues.get(target)).data;
 	} catch (error) {
-		if (propertyOfUnknownObject(error, 'status') !== 404) throw error;
+		const status = propertyOfUnknownObject(error, 'status');
+		if (status === 410) throw issueOrPullRequestGone(target, error);
+		if (status !== 404) throw error;
 		throw new IssueOrPullRequestNotFoundError(`${nameOfTriageTarget(target)} was not found.`);
 	}
 }
@@ -275,8 +294,12 @@ export async function triageEveryTarget(
 			try {
 				await triageOneTarget(target);
 			} catch (error) {
-				if (targets.length === 1) throw error;
 				const name = nameOfTriageTarget(target);
+				if (error instanceof IssueOrPullRequestGoneError) {
+					out.json({ mode: 'skip', target: name, reason: 'no longer available' });
+					continue;
+				}
+				if (targets.length === 1) throw error;
 				if (error instanceof IssueOrPullRequestNotFoundError) {
 					out.json({ mode: 'skip', target: name, reason: 'not found' });
 					continue;
@@ -1307,9 +1330,28 @@ async function triageOneTarget(
 	let values = new Map<number, Value>();
 	let changedFiles: ChangedFile[] = [];
 	if (isPR) {
-		const listed = await optionalGitHubList(out, `changed files for ${owner}/${repo}#${issue_number}`, () =>
-			gh.paginate(gh.rest.pulls.listFiles, { owner, repo, pull_number: issue_number, per_page: 100 })
-		);
+		const pull = { owner, repo, pull_number: issue_number };
+		let filesNotFound = false;
+		const listed = await optionalGitHubList(out, `changed files for ${nameOfTriageTarget(target)}`, async () => {
+			try {
+				return await gh.paginate(gh.rest.pulls.listFiles, { ...pull, per_page: 100 });
+			} catch (error) {
+				const status = propertyOfUnknownObject(error, 'status');
+				if (status === 410) throw issueOrPullRequestGone(target, error);
+				filesNotFound = status === 404;
+				throw error;
+			}
+		});
+		if (filesNotFound) {
+			// A stale Issues API record can outlive the archived PR it represents.
+			try {
+				await gh.rest.pulls.get(pull);
+			} catch (error) {
+				const status = propertyOfUnknownObject(error, 'status');
+				if (status === 404 || status === 410) throw issueOrPullRequestGone(target, error);
+				throw error;
+			}
+		}
 		changedFiles = listed.map(changedFileOfListedPullRequestFile);
 	} else {
 		if (!existingType(item)) {
@@ -1406,7 +1448,12 @@ async function triageOneTarget(
 	}).map((l) => l.name);
 
 	// Re-read after inference so ordinary edits and manual triage made during the request win.
-	const current = apply ? await getItem() : item;
+	const current = apply
+		? await getItem().catch((error: unknown) => {
+			if (error instanceof IssueOrPullRequestNotFoundError) throw issueOrPullRequestGone(target, error);
+			throw error;
+		})
+		: item;
 	if (current.title !== item.title || current.body !== item.body) {
 		throw new Error('Item edited during triage. Run again.');
 	}
@@ -1458,24 +1505,39 @@ async function triageOneTarget(
 			description: 'No more specific triage label matched.',
 		});
 	}
-	if (add.length) {
-		const response = await gh.rest.issues.addLabels({ ...target, labels: add });
-		const applied = new Set(response.data.map((label) => lower(label.name)));
-		if (!add.every((name) => applied.has(lower(name)))) {
-			throw new Error('A requested label was not applied. Check the repository label catalog and token permissions.');
+	try {
+		if (add.length) {
+			const response = await gh.rest.issues.addLabels({ ...target, labels: add });
+			const applied = new Set(response.data.map((label) => lower(label.name)));
+			if (!add.every((name) => applied.has(lower(name)))) {
+				throw new Error('A requested label was not applied. Check the repository label catalog and token permissions.');
+			}
 		}
-	}
-	for (const name of remove) await gh.rest.issues.removeLabel({ ...target, name });
-	if (removeOther) await gh.rest.issues.removeLabel({ ...target, name: other });
-	if (type) {
-		const res = await gh.request('PATCH /repos/{owner}/{repo}/issues/{issue_number}', { ...target, type });
-		if (existingType(res.data) !== type) throw new Error(`GitHub did not set issue type ${type}. Check write access.`);
-	}
-	if (updates.length) {
-		await gh.request(`POST ${valuesRoute}`, {
-			...target,
-			issue_field_values: updates.map(({ field_id, value }) => ({ field_id, value })),
-		});
+		for (const name of remove) await gh.rest.issues.removeLabel({ ...target, name });
+		if (removeOther) await gh.rest.issues.removeLabel({ ...target, name: other });
+		if (type) {
+			const res = await gh.request('PATCH /repos/{owner}/{repo}/issues/{issue_number}', { ...target, type });
+			if (existingType(res.data) !== type) throw new Error(`GitHub did not set issue type ${type}. Check write access.`);
+		}
+		if (updates.length) {
+			await gh.request(`POST ${valuesRoute}`, {
+				...target,
+				issue_field_values: updates.map(({ field_id, value }) => ({ field_id, value })),
+			});
+		}
+	} catch (error) {
+		const status = propertyOfUnknownObject(error, 'status');
+		if (labelWriteCannotResolveTarget(error, current.node_id)) {
+			throw issueOrPullRequestGone(target, error);
+		}
+		if (status === 404 || status === 410) {
+			// A label or field can also be missing. Only skip if the target itself is gone.
+			await getItem().catch((readError: unknown) => {
+				if (readError instanceof IssueOrPullRequestNotFoundError) throw issueOrPullRequestGone(target, error);
+				throw error;
+			});
+		}
+		throw error;
 	}
 	return !specific;
 }
@@ -1511,17 +1573,26 @@ export async function runAction() {
 		out.json({ mode: 'skip', reason: 'only task list checkboxes changed' });
 		return;
 	}
-	await main({
-		targets: [input('target') || triageTargetOfTriggeringGitHubActionsEvent(eventPayload)],
-		apply: apply === 'true',
-		sendChangesOfPullRequests: diff === 'true',
-		token: input('token') || environmentVariable('GITHUB_TOKEN') || environmentVariable('GH_TOKEN') || '',
-		apiKey: input('typesafe-api-key') || environmentVariable('TYPESAFE_API_KEY'),
-		labels: input('labels'),
-		repositoryOfGitHubActionsWorkflowRun: environmentVariable('GITHUB_REPOSITORY'),
-		writeScores: (nameOfTriageTarget, linesOfScores) =>
-			void writeSync(process.stdout.fd, gitHubActionsLogGroup(`Scores of ${nameOfTriageTarget}`, linesOfScores)),
-	}, out);
+	const explicitTarget = input('target');
+	const repository = environmentVariable('GITHUB_REPOSITORY');
+	try {
+		await main({
+			targets: [explicitTarget || triageTargetOfTriggeringGitHubActionsEvent(eventPayload)],
+			apply: apply === 'true',
+			sendChangesOfPullRequests: diff === 'true',
+			token: input('token') || environmentVariable('GITHUB_TOKEN') || environmentVariable('GH_TOKEN') || '',
+			apiKey: input('typesafe-api-key') || environmentVariable('TYPESAFE_API_KEY'),
+			labels: input('labels'),
+			repositoryOfGitHubActionsWorkflowRun: repository,
+			writeScores: (nameOfTriageTarget, linesOfScores) =>
+				void writeSync(process.stdout.fd, gitHubActionsLogGroup(`Scores of ${nameOfTriageTarget}`, linesOfScores)),
+		}, out);
+	} catch (error) {
+		const number = issueOrPullRequestNumberFromGitHubActionsEventPayload(eventPayload);
+		if (explicitTarget || number === undefined || !(error instanceof IssueOrPullRequestNotFoundError)) throw error;
+		// The event proves the item existed, even if it is gone before this run starts.
+		out.json({ mode: 'skip', target: `${repository}#${number}`, reason: 'not found' });
+	}
 }
 
 const triage = command('triage')
