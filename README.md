@@ -227,12 +227,12 @@ GitHub serves its documentation as markdown at `https://docs.github.com/api/arti
            description: Issues or pull requests to triage. Empty triages every unlabeled one.
            required: false
            type: string
-   
+
    concurrency:
      group: triage-${{ github.repository }}-${{ github.event.issue.number || github.event.pull_request.number || inputs.target }}
      cancel-in-progress: true
    permissions: {}
-   
+
    jobs:
      triage:
        runs-on: ubuntu-slim

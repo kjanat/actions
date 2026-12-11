@@ -1784,10 +1784,13 @@ Deno.test('the action triages closed pull requests without file access and keeps
 
 Deno.test('the action reports a rate limit on the pull request file list', async () => {
 	await assertRejects(
-		() => runTheActionAgainstStubbedGitHubAndTypeSafe(smallPullRequest, [], {}, {
-			status: 403,
-			message: 'API rate limit exceeded',
-		}),
+		() =>
+			runTheActionAgainstStubbedGitHubAndTypeSafe(
+				smallPullRequest,
+				[],
+				{},
+				{ status: 403, message: 'API rate limit exceeded' },
+			),
 		Error,
 		'API rate limit exceeded',
 	);

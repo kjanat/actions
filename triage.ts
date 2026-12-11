@@ -11,8 +11,8 @@ import { writeSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import process from 'node:process';
 
-const threshold = 0.40;
-const cutoffBelowWhichAnAssignedTopicalLabelIsRemoved = 0.30;
+const threshold = 0.80;
+const cutoffBelowWhichAnAssignedTopicalLabelIsRemoved = 0.50;
 const fallback = 'other';
 const labelOfLowTriageValueReport = 'triage-report';
 const lower = (s: string) => s.toLowerCase();
@@ -198,12 +198,13 @@ function labelWriteCannotResolveTarget(error: unknown, nodeId: string): boolean 
 	if (propertyOfUnknownObject(error, 'status') !== 422) return false;
 	const data = propertyOfUnknownObject(propertyOfUnknownObject(error, 'response'), 'data');
 	const errors = propertyOfUnknownObject(data, 'errors');
-	return Array.isArray(errors) && errors.length > 0 && errors.every((entry: unknown) =>
-		propertyOfUnknownObject(entry, 'resource') === 'Label'
-		&& propertyOfUnknownObject(entry, 'code') === 'unprocessable'
-		&& propertyOfUnknownObject(entry, 'field') === 'data'
-		&& propertyOfUnknownObject(entry, 'message') === `Could not resolve to a node with the global id of '${nodeId}'.`
-	);
+	return Array.isArray(errors) && errors.length > 0
+		&& errors.every((entry: unknown) =>
+			propertyOfUnknownObject(entry, 'resource') === 'Label'
+			&& propertyOfUnknownObject(entry, 'code') === 'unprocessable'
+			&& propertyOfUnknownObject(entry, 'field') === 'data'
+			&& propertyOfUnknownObject(entry, 'message') === `Could not resolve to a node with the global id of '${nodeId}'.`
+		);
 }
 
 export async function readIssueOrPullRequestOfTriageTarget(gh: Octokit, target: Target) {
@@ -1517,7 +1518,9 @@ async function triageOneTarget(
 		if (removeOther) await gh.rest.issues.removeLabel({ ...target, name: other });
 		if (type) {
 			const res = await gh.request('PATCH /repos/{owner}/{repo}/issues/{issue_number}', { ...target, type });
-			if (existingType(res.data) !== type) throw new Error(`GitHub did not set issue type ${type}. Check write access.`);
+			if (existingType(res.data) !== type) {
+				throw new Error(`GitHub did not set issue type ${type}. Check write access.`);
+			}
 		}
 		if (updates.length) {
 			await gh.request(`POST ${valuesRoute}`, {

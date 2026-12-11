@@ -85,15 +85,18 @@ globalThis.fetch = (input, init = {}) => {
 	}
 	if (method === 'POST' && url === 'https://api.github.com/repos/octo/x/issues/7/labels') {
 		const node = scenario === 'pr-disappeared' ? pullRequest.node_id : 'PR_other';
-		return Promise.resolve(Response.json({
-			message: 'Validation Failed',
-			errors: [{
-				resource: 'Label',
-				code: 'unprocessable',
-				field: 'data',
-				message: `Could not resolve to a node with the global id of '${node}'.`,
-			}],
-		}, { status: 422 }));
+		return Promise.resolve(Response.json(
+			{
+				message: 'Validation Failed',
+				errors: [{
+					resource: 'Label',
+					code: 'unprocessable',
+					field: 'data',
+					message: `Could not resolve to a node with the global id of '${node}'.`,
+				}],
+			},
+			{ status: 422 },
+		));
 	}
 	if (url === 'https://api.typesafe.ai/v1/systemone') {
 		const { state } = JSON.parse(init.body);
