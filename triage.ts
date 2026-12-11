@@ -299,11 +299,11 @@ export async function triageEveryTarget(
 					out.json({ mode: 'skip', target: name, reason: 'no longer available' });
 					continue;
 				}
-				if (targets.length === 1) throw error;
 				if (error instanceof IssueOrPullRequestNotFoundError) {
 					out.json({ mode: 'skip', target: name, reason: 'not found' });
 					continue;
 				}
+				if (targets.length === 1) throw error;
 				namesOfFailedTargets.push(name);
 				out.json({ mode: 'fail', target: name, error: error instanceof Error ? error.message : String(error) });
 			}
@@ -1304,6 +1304,17 @@ async function main(options: TriageOptions, out: TriageOutput) {
 const namesOfLabelsOf = (item: { labels: (string | { name?: string })[] }) =>
 	item.labels.map((label) => typeof label === 'string' ? label : label.name ?? '').filter(Boolean);
 
+export async function readChangedFilesOfTriageTarget(gh: Octokit, target: Target) {
+	const { owner, repo, issue_number } = target;
+	try {
+		return await gh.paginate(gh.rest.pulls.listFiles, { owner, repo, pull_number: issue_number, per_page: 100 });
+	} catch (error) {
+		const status = propertyOfUnknownObject(error, 'status');
+		if (status === 404 || status === 410) throw issueOrPullRequestGone(target, error);
+		throw error;
+	}
+}
+
 async function triageOneTarget(
 	{ gh, ai, target, apply, sendChangesOfPullRequests, allowed, writeScores }: {
 		gh: Octokit;
@@ -1330,29 +1341,7 @@ async function triageOneTarget(
 	let values = new Map<number, Value>();
 	let changedFiles: ChangedFile[] = [];
 	if (isPR) {
-		const pull = { owner, repo, pull_number: issue_number };
-		let filesNotFound = false;
-		const listed = await optionalGitHubList(out, `changed files for ${nameOfTriageTarget(target)}`, async () => {
-			try {
-				return await gh.paginate(gh.rest.pulls.listFiles, { ...pull, per_page: 100 });
-			} catch (error) {
-				const status = propertyOfUnknownObject(error, 'status');
-				if (status === 410) throw issueOrPullRequestGone(target, error);
-				filesNotFound = status === 404;
-				throw error;
-			}
-		});
-		if (filesNotFound) {
-			// A stale Issues API record can outlive the archived PR it represents.
-			try {
-				await gh.rest.pulls.get(pull);
-			} catch (error) {
-				const status = propertyOfUnknownObject(error, 'status');
-				if (status === 404 || status === 410) throw issueOrPullRequestGone(target, error);
-				throw error;
-			}
-		}
-		changedFiles = listed.map(changedFileOfListedPullRequestFile);
+		changedFiles = (await readChangedFilesOfTriageTarget(gh, target)).map(changedFileOfListedPullRequestFile);
 	} else {
 		if (!existingType(item)) {
 			const enabled = await optionalGitHubList(out, 'issue types', async () => {
