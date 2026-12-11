@@ -4,7 +4,7 @@
 
 The action sends excerpts of the title and body to TypeSafe. For a pull request it also sends the changed file paths, one line per changed file with its added and removed line counts, the changed lines that repeat across files, and the diff, all read through the GitHub API with the action's token. A diff over 24,000 characters is reduced to its core parts: hunks of source files first, then tests, documentation and configuration, one hunk of every file before a second hunk of any file. A file that repeats one mechanical edit gets one hunk. The reduced diff names the lockfiles, generated and vendored files, binary files and data files over 400 changed lines that it leaves out. Set `diff: "false"` to send only the title, body and file paths. It runs its bundled script on the runner's Node 24 and needs no checkout or setup step in the caller workflow.
 
-If GitHub withholds a pull request's file list, the action logs a warning, classifies the title and body, and preserves existing topical labels.
+If GitHub returns 404 or 410 for a pull request's file list, or an issue or pull request is no longer available, the action skips that target without classification or label changes. Other API errors remain failures.
 
 ## Caller workflow
 
@@ -111,7 +111,7 @@ gh workflow run triage.yml
 gh workflow run triage.yml --raw-field target=all
 ```
 
-A run with several targets triages up to eight at the same time and prints one JSON record per target. A number that names no issue or PR prints a `skip` record. A failed target prints a `fail` record, the other targets continue and the run exits with an error at the end. One target can name at most 1000 numbers.
+A run with several targets triages up to eight at the same time and prints one JSON record per target. A number that names no issue or PR prints a `skip` record, even when it is the only target. A failed target prints a `fail` record, the other targets continue and the run exits with an error at the end. One target can name at most 1000 numbers.
 
 ## Bot activity
 
