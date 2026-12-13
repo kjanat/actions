@@ -21,7 +21,7 @@ Or fetch the same script through GitHub CLI.
 
 ```sh
 gh api 'repos/kjanat/actions/contents/setup.sh?ref=triage' \
-  -H 'Accept: application/vnd.github.raw+json' |
+  --header 'Accept: application/vnd.github.raw+json' |
   bash -s -- kjanat/micro509
 ```
 
