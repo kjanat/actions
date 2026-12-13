@@ -6,6 +6,29 @@ The action sends excerpts of the title and body to TypeSafe. For a pull request 
 
 If GitHub withholds a pull request's file list, the action logs a warning, classifies the title and body, and preserves existing topical labels.
 
+## Repository setup
+
+To set up triage in a public repository, run [setup.sh](./setup.sh) once with `OWNER/REPO [ENVIRONMENT]`. You need Bash, `jq`, and an authenticated `gh` with permission to manage environments, Actions policies and environment secrets. Export `TYPESAFE_API_KEY` in your shell first.
+
+Replace `kjanat/micro509` with the repository you want to configure. Run either command from any directory.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kjanat/actions/refs/heads/triage/setup.sh |
+  bash -s -- kjanat/micro509
+```
+
+Or fetch the same script through GitHub CLI.
+
+```sh
+gh api 'repos/kjanat/actions/contents/setup.sh?ref=triage' \
+  -H 'Accept: application/vnd.github.raw+json' |
+  bash -s -- kjanat/micro509
+```
+
+The script creates or updates the `triage` environment, creates an Actions policy allowing events including `pull_request_target` for `.github/workflows/triage.yml` only, then stores `TYPESAFE_API_KEY` as an environment secret. Every run attempts to create a new policy, even for private repositories.
+
+Add the [caller workflow](#caller-workflow) to the target repository's default branch separately. To use a different environment, pass its name as the second argument (for example, `bash -s -- kjanat/micro509 staging`) and change `jobs.triage.environment.name` to match.
+
 ## Caller workflow
 
 Save this as `.github/workflows/triage.yml` in the repository to triage.
