@@ -13,16 +13,18 @@ To set up triage in a public repository, run [setup.sh](./setup.sh) once with `O
 Replace `kjanat/micro509` with the repository you want to configure. Run either command from any directory.
 
 ```sh
+# replace YOUR REPO with e.g. kjanat/actions
 curl -fsSL https://raw.githubusercontent.com/kjanat/actions/refs/heads/triage/setup.sh |
-  bash -s -- kjanat/micro509
+  bash -s -- "<YOUR REPO>"
 ```
 
 Or fetch the same script through GitHub CLI.
 
 ```sh
+# replace YOUR REPO with e.g. kjanat/actions
 gh api 'repos/kjanat/actions/contents/setup.sh?ref=triage' \
   --header 'Accept: application/vnd.github.raw+json' |
-  bash -s -- kjanat/micro509
+  bash -s -- "<YOUR REPO>"
 ```
 
 The script creates or updates the `triage` environment, creates an Actions policy allowing events including `pull_request_target` for `.github/workflows/triage.yml` only, then stores `TYPESAFE_API_KEY` as an environment secret. Every run attempts to create a new policy, even for private repositories.
