@@ -8,9 +8,9 @@ If GitHub withholds a pull request's file list, the action logs a warning, class
 
 ## Repository setup
 
-To set up triage in a public repository, run [setup.sh](./setup.sh) once with `OWNER/REPO [ENVIRONMENT]`. You need Bash, `jq`, and an authenticated `gh` with permission to manage environments, Actions policies and environment secrets. Export `TYPESAFE_API_KEY` in your shell first.
+To set up triage in a public repository, run [setup.sh](./setup.sh) with `OWNER/REPO [ENVIRONMENT]`. You need Bash, `jq`, and an authenticated `gh` with permission to manage environments, Actions policies and environment secrets. Export `TYPESAFE_API_KEY` in your shell first.
 
-Replace `kjanat/micro509` with the repository you want to configure. Run either command from any directory.
+Replace `<YOUR REPO>` with the repository you want to configure. Run either command from any directory.
 
 ```sh
 # replace YOUR REPO with e.g. kjanat/actions
@@ -27,7 +27,9 @@ gh api 'repos/kjanat/actions/contents/setup.sh?ref=triage' \
   bash -s -- "<YOUR REPO>"
 ```
 
-The script creates or updates the `triage` environment, creates an Actions policy allowing events including `pull_request_target` for `.github/workflows/triage.yml` only, then stores `TYPESAFE_API_KEY` as an environment secret. Every run attempts to create a new policy, even for private repositories.
+The script creates an Actions policy named after the environment. It allows events including `pull_request_target` for `.github/workflows/triage.yml` only. It creates the environment if needed and sets the `TYPESAFE_API_KEY` environment secret.
+
+You can rerun the same command after a partial setup or to rotate the secret. The script reuses a matching policy. It activates an inactive policy and adds any missing caller events (`issues`, `pull_request_target` and `workflow_dispatch`), preserving existing events. If the name conflicts with another workflow or additional rules, setup stops before writing the secret. GitHub API failures include the response body.
 
 Add the [caller workflow](#caller-workflow) to the target repository's default branch separately. To use a different environment, pass its name as the second argument (for example, `bash -s -- kjanat/micro509 staging`) and change `jobs.triage.environment.name` to match.
 
