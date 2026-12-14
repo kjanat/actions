@@ -130,7 +130,7 @@ const nodeArgumentsThatStubTheNetwork = [
 	fileURLToPath(new URL('./fetch-stub-for-triage-node-tests.mjs', import.meta.url)),
 ];
 const scoresOfStubbedPullRequest = [
-	'labels: every label at or above 0.40 is assigned, and an assigned label below 0.30 is removed when it also scores below 0.30 as a maintainer decision. Picked: ci',
+	'labels: every label at or above 0.80 is assigned, and an assigned label below 0.50 is removed when it also scores below 0.50 as a maintainer decision. Picked: ci',
 	'  0.910 + ci',
 	'  0.200   bug',
 	'  0.050   docs',
@@ -221,12 +221,12 @@ test('a queued event skips a deleted issue but a missing explicit target still f
 });
 
 const scoresOfStubbedIssueWithLabels = [
-	'labels: every label at or above 0.40 is assigned, and an assigned label below 0.30 is removed when it also scores below 0.30 as a maintainer decision. Picked: bug, docs. Removed: ci',
+	'labels: every label at or above 0.80 is assigned, and an assigned label below 0.50 is removed when it also scores below 0.50 as a maintainer decision. Picked: bug. Removed: ci',
 	'  0.940 + bug',
-	'  0.500 + docs',
+	'  0.500   docs',
 	'  0.080 - ci',
 	'  0.030   wontfix',
-	'assigned labels as maintainer decisions: a label at or above 0.30 records a maintainer decision and stays. Picked: none',
+	'assigned labels as maintainer decisions: a label at or above 0.50 records a maintainer decision and stays. Picked: none',
 	'  0.930   wontfix',
 	'  0.060   ci',
 	'  0.040   docs',

@@ -4,7 +4,7 @@
 
 The action sends excerpts of the title and body to TypeSafe. For a pull request it also sends the changed file paths, one line per changed file with its added and removed line counts, the changed lines that repeat across files, and the diff, all read through the GitHub API with the action's token. A diff over 24,000 characters is reduced to its core parts: hunks of source files first, then tests, documentation and configuration, one hunk of every file before a second hunk of any file. A file that repeats one mechanical edit gets one hunk. The reduced diff names the lockfiles, generated and vendored files, binary files and data files over 400 changed lines that it leaves out. Set `diff: "false"` to send only the title, body and file paths. It runs its bundled script on the runner's Node 24 and needs no checkout or setup step in the caller workflow.
 
-If GitHub withholds a pull request's file list, the action logs a warning, classifies the title and body, and preserves existing topical labels.
+If GitHub withholds a pull request's file list, the action logs a warning, classifies the title and body, and preserves existing topical labels. If GitHub returns 404 for the file list, the action first checks the pull request itself and skips it when GitHub responds with 404 or 410.
 
 ## Repository setup
 
@@ -178,16 +178,16 @@ The action skips an `edited` event that only ticks or clears task list checkboxe
 
 The action asks the classifier about every topical label, including the labels the item already carries. It removes a label from the item when both of these hold:
 
-- The label scores below 0.30 for the item.
-- The label scores below 0.30 as a maintainer decision, approval, workflow state or automation command.
+- The label scores below 0.50 for the item.
+- The label scores below 0.50 as a maintainer decision, approval, workflow state or automation command.
 
-The second question keeps labels such as `wontfix`, `duplicate` and `good first issue`, which the classifier never assigns. A label that scores between 0.30 and 0.40 keeps its current state, on the item or off it. Labels outside the `labels` input stay untouched.
+The second question keeps labels such as `wontfix`, `duplicate` and `good first issue`, which the classifier never assigns. A score of at least 0.50 and below 0.80 leaves the label unchanged. The action adds a label when it scores at least 0.80. Labels outside the `labels` input stay untouched.
 
-`removeLabels` in the JSON record lists the removed labels, and the score listing marks them with `-`. TypeSafe suggests 0.3 as the starting cutoff for a confident no.
+`removeLabels` in the JSON record lists the removed labels, and the score listing marks them with `-`.
 
 ## Low triage value
 
-`other` is the fallback label for an item where every label stayed below the classifier's 40% level. After a run that fell back to `other`, the action counts the items with that label. It opens one issue titled "Triage adds little value in this repository" when either of these holds:
+`other` is the fallback label for an item where every label stayed below the classifier's 80% level. After a run that fell back to `other`, the action counts the items with that label. It opens one issue titled "Triage adds little value in this repository" when either of these holds:
 
 - The repository has zero labels besides `other`.
 - At least 10 items carry `other`, and they make up at least half of all issues and PRs.
@@ -198,7 +198,7 @@ The check costs one label listing and one GraphQL request, and only in runs that
 
 ## Command line
 
-The script runs under Deno and under Node. Both read `TYPESAFE_API_KEY` from the environment and take the GitHub token from `gh auth token`. `--apply=false` previews the changes. `--diff=false`, or `TRIAGE_DIFF=false` in the environment, sends a pull request without its changed files, repeated changed lines and diff. `--verbose` prints, for every item, the probability of each label and option, the 0.40 cutoff and the pick, to standard error. The action prints the same scores in a folded log group per item.
+The script runs under Deno and under Node. Both read `TYPESAFE_API_KEY` from the environment and take the GitHub token from `gh auth token`. `--apply=false` previews the changes. `--diff=false`, or `TRIAGE_DIFF=false` in the environment, sends a pull request without its changed files, repeated changed lines and diff. `--verbose` prints, for every item, the probability of each label and option, the 0.80 cutoff and the pick, to standard error. The action prints the same scores in a folded log group per item.
 
 Deno runs it straight from the branch:
 

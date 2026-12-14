@@ -920,7 +920,7 @@ Deno.test('writes the low triage value report', () => {
 	assertEquals(
 		bodyOfLowTriageValueReport(lowTriageValueEvidence),
 		[
-			'The triage action gave the fallback label `other` to 24 of 31 issues and pull requests in this repository. The classifier assigns a label when it is at least 40% sure that the label fits. `other` marks an item where every label stayed below that level.',
+			'The triage action gave the fallback label `other` to 24 of 31 issues and pull requests in this repository. The classifier assigns a label when it is at least 80% sure that the label fits. `other` marks an item where every label stayed below that level.',
 			'',
 			'## Labels the classifier chooses from',
 			'',
@@ -1103,26 +1103,26 @@ Deno.test('lists the probability of every label and option with the cutoff and t
 		},
 	);
 	assertEquals(linesOfTriageScores(scores), [
-		'labels: every label at or above 0.40 is assigned, and an assigned label below 0.30 is removed when it also scores below 0.30 as a maintainer decision. Picked: dependencies, ci',
+		'labels: every label at or above 0.80 is assigned, and an assigned label below 0.50 is removed when it also scores below 0.50 as a maintainer decision. Picked: dependencies, ci',
 		'  0.970 + dependencies',
 		'  0.800 + ci',
 		'  0.120   bug',
-		'issue type: the most probable option is picked at or above 0.40, unless it is abstain. Picked: Task',
+		'issue type: the most probable option is picked at or above 0.80, unless it is abstain. Picked: Task',
 		'  0.900 + Task',
 		'  0.050   Bug',
 		'  0.050   abstain',
-		'field Priority: the most probable option is picked at or above 0.40, unless it is abstain. Picked: High',
-		'  0.600 + High',
+		'field Priority: the most probable option is picked at or above 0.80, unless it is abstain. Picked: none',
+		'  0.600   High',
 		'  0.300   abstain',
 		'  0.100   Low',
-		'field Effort: the most probable option is picked at or above 0.40, unless it is abstain. Picked: none',
+		'field Effort: the most probable option is picked at or above 0.80, unless it is abstain. Picked: none',
 		'  0.950   abstain',
 		'  NaN   Low',
 	]);
 	assertEquals(
 		linesOfTriageScores(scoresOfTriageAnswers([{ name: 'ci' }], [], {})),
 		[
-			'labels: every label at or above 0.40 is assigned, and an assigned label below 0.30 is removed when it also scores below 0.30 as a maintainer decision. Picked: none',
+			'labels: every label at or above 0.80 is assigned, and an assigned label below 0.50 is removed when it also scores below 0.50 as a maintainer decision. Picked: none',
 			'  NaN   ci',
 		],
 	);
@@ -1138,9 +1138,9 @@ Deno.test('folds lines into a GitHub Actions log group', () => {
 Deno.test('removes an assigned label only when it scores low as a topic and as a maintainer decision', () => {
 	const noulOf = (noul: number) => ({ type: 'noul' as const, noul });
 	assertEquals(topicalLabelIsRemoved(noulOf(0.18), noulOf(0.05)), true);
-	assertEquals(topicalLabelIsRemoved(noulOf(0.29), noulOf(0.29)), true);
-	assertEquals(topicalLabelIsRemoved(noulOf(0.30), noulOf(0.05)), false);
-	assertEquals(topicalLabelIsRemoved(noulOf(0.05), noulOf(0.30)), false);
+	assertEquals(topicalLabelIsRemoved(noulOf(0.49), noulOf(0.49)), true);
+	assertEquals(topicalLabelIsRemoved(noulOf(0.50), noulOf(0.05)), false);
+	assertEquals(topicalLabelIsRemoved(noulOf(0.05), noulOf(0.50)), false);
 	assertEquals(topicalLabelIsRemoved(noulOf(0.05), undefined), false);
 	assertEquals(topicalLabelIsRemoved(undefined, noulOf(0.05)), false);
 	assertEquals(
@@ -1165,12 +1165,12 @@ Deno.test('marks removed labels and lists assigned labels as maintainer decision
 		['Bug', 'wontfix', 'dependencies'],
 	);
 	assertEquals(linesOfTriageScores(scores), [
-		'labels: every label at or above 0.40 is assigned, and an assigned label below 0.30 is removed when it also scores below 0.30 as a maintainer decision. Picked: ci, dependencies. Removed: bug',
+		'labels: every label at or above 0.80 is assigned, and an assigned label below 0.50 is removed when it also scores below 0.50 as a maintainer decision. Picked: ci. Removed: bug',
 		'  0.900 + ci',
-		'  0.500 + dependencies',
+		'  0.500   dependencies',
 		'  0.180 - bug',
 		'  0.050   wontfix',
-		'assigned labels as maintainer decisions: a label at or above 0.30 records a maintainer decision and stays. Picked: none',
+		'assigned labels as maintainer decisions: a label at or above 0.50 records a maintainer decision and stays. Picked: none',
 		'  0.920   wontfix',
 		'  0.100   dependencies',
 		'  0.040   bug',
@@ -1665,6 +1665,7 @@ async function runTheActionAgainstStubbedGitHubAndTypeSafe(
 		}
 		run.pathsRequestedFromGitHub.push(`${url.pathname}${url.search}`);
 		if (url.pathname === '/repos/octo/x/issues/7') return Promise.resolve(Response.json(item));
+		if (url.pathname === '/repos/octo/x/pulls/7') return Promise.resolve(Response.json(item));
 		if (url.pathname === '/repos/octo/x/labels') {
 			return Promise.resolve(Response.json([labelOfEmptyFieldOnEveryLiteral]));
 		}
@@ -1771,6 +1772,7 @@ Deno.test('the action triages closed pull requests without file access and keeps
 		{},
 		{ status: 404, message: 'Not Found' },
 	);
+	assertEquals(run.pathsRequestedFromGitHub.includes('/repos/octo/x/pulls/7'), true);
 	assertEquals(run.requestsToTypeSafe.length, 1);
 	assertEquals(propertyOfUnknownObject(run.requestsToTypeSafe[0], 'state'), {
 		repository: 'octo/x',
