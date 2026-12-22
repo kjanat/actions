@@ -3,6 +3,8 @@
 use in e.g. autofix workflow:
 
 ```yaml
+# .github/workflows/autofix.yml
+---
 name: autofix.ci
 on:
   push:
