@@ -5,7 +5,7 @@ jobs:
     name: kprint fmt
     permissions: { contents: read }
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    timeout-minutes: 5
     cancel-timeout-minutes: 1
     steps:
       - uses: actions/checkout@v7
